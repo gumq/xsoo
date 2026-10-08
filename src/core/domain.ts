@@ -127,6 +127,7 @@ export interface CalendarForecast {
     basisDrawHour?: number;
     excludedFromBasis?: number[];
   };
+  preferWarmTier?: boolean;
 }
 export interface CalendarAnalysis {
   dayOfMonthAnalysis: DayOfMonthAnalysis[];

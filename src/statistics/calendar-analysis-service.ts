@@ -453,6 +453,7 @@ export class CalendarAnalysisService {
     week?: 1 | 2 | 3 | 4 | 5,
     excludeNumbers: readonly number[] = [],
     nextDrawInfo?: CalendarForecast['nextDrawInfo'],
+    preferWarmTier: boolean = true,
   ): CalendarForecast {
     const dayData = dayAnalysis[day - 1];
     const monthData = monthAnalysis[month - 1];
@@ -622,6 +623,17 @@ export class CalendarAnalysisService {
     // LỌC BỎ TRƯỚC HẾT CÁC SỐ CẤM KỊ
     const nonTabooCandidates = allNumbers.filter((num) => !tabooSet.has(num));
 
+    // Phân tầng số chủ đạo của ngày:
+    // - Top 1–2: Đỉnh tần suất (dễ bão hòa / quá nhiệt)
+    // - Top 3–6: Vùng ấm tiềm năng (sweet spot, chu kỳ tăng trưởng ổn định)
+    // - Top 7–10: Bổ trợ
+    const dayTop1_2 = (dayData?.topMainNumbers ?? []).slice(0, 2).map((n) => n.number);
+    const dayWarm3_6 = (dayData?.topMainNumbers ?? []).slice(2, 6).map((n) => n.number);
+    const daySupport7_10 = (dayData?.topMainNumbers ?? []).slice(6, 10).map((n) => n.number);
+
+    const dayTop1_2Set = new Set(dayTop1_2);
+    const dayWarm3_6Set = new Set(dayWarm3_6);
+    const daySupport7_10Set = new Set(daySupport7_10);
     const top5Day = new Set((dayData?.topMainNumbers ?? []).slice(0, 5).map((n) => n.number));
     const next5Day = new Set((dayData?.topMainNumbers ?? []).slice(5, 10).map((n) => n.number));
     const top5Month = new Set((monthData?.dominantMainNumbers ?? []).slice(0, 5).map((n) => n.number));
@@ -636,8 +648,19 @@ export class CalendarAnalysisService {
       const oddEvenBonus = combinedOddBias > 0 ? (isOdd ? 0.08 : -0.08) : combinedOddBias < 0 ? (isOdd ? -0.08 : 0.08) : 0;
       const under30Bonus = isUnder30 ? (under30Ratio > 0.7 ? 0.08 : 0.04) : -0.04;
 
-      // ƯU TIÊN MẠNH SỐ CHỦ ĐẠO CỦA NGÀY
-      const dayDominantBonus = top5Day.has(num) ? 0.40 : next5Day.has(num) ? 0.20 : 0;
+      // ƯU TIÊN PHÂN TẦNG: Vùng ấm Top 3–6 (Sweet Spot) vs Đỉnh tần suất Top 1–2
+      let dayDominantBonus = 0;
+      if (preferWarmTier) {
+        if (dayWarm3_6Set.has(num)) {
+          dayDominantBonus = 0.45; // Vùng ấm ngọt (sweet spot): Ưu tiên cao nhất
+        } else if (dayTop1_2Set.has(num)) {
+          dayDominantBonus = 0.32; // Đỉnh tần suất: vẫn điểm tốt nhưng tránh bẫy quá nhiệt
+        } else if (daySupport7_10Set.has(num)) {
+          dayDominantBonus = 0.18;
+        }
+      } else {
+        dayDominantBonus = top5Day.has(num) ? 0.40 : next5Day.has(num) ? 0.20 : 0;
+      }
       const monthDominantBonus = top5Month.has(num) ? 0.15 : 0;
 
       const totalScore =
@@ -676,9 +699,15 @@ export class CalendarAnalysisService {
 
     // 5. NHÓM 18 SỐ THÀNH 3 BỘ SỐ (3 VÉ × 5 SỐ XANH)
     // Ưu tiên các số chủ đạo của ngày đó làm hạt giống (anchors) cho từng vé
-    const dayAnchors = (dayData?.topMainNumbers ?? [])
-      .map((n) => n.number)
-      .filter((n) => candidatePool18.includes(n));
+    // Nếu preferWarmTier = true: Ưu tiên hạt giống Vùng ấm Top 3–6 cho các vé đầu, kết hợp đỉnh tần suất
+    const warmAnchors = dayWarm3_6.filter((n) => candidatePool18.includes(n));
+    const peakAnchors = dayTop1_2.filter((n) => candidatePool18.includes(n));
+    const supportAnchors = daySupport7_10.filter((n) => candidatePool18.includes(n));
+    const dayAnchors = preferWarmTier
+      ? [...warmAnchors, ...peakAnchors, ...supportAnchors]
+      : (dayData?.topMainNumbers ?? [])
+          .map((n) => n.number)
+          .filter((n) => candidatePool18.includes(n));
 
     const ticketGreens: number[][] = [[], [], []];
 
@@ -826,6 +855,15 @@ export class CalendarAnalysisService {
           .map((n) => String(n.number).padStart(2, '0'))
           .join(', ')}.`,
       );
+      if (preferWarmTier && (dayWarm3_6.length > 0 || dayTop1_2.length > 0)) {
+        const warmStr = dayWarm3_6.length > 0
+          ? `🌡️ Vùng ấm Top 3–6: ${dayWarm3_6.map((n) => String(n).padStart(2, '0')).join(', ')}`
+          : '';
+        const peakStr = dayTop1_2.length > 0
+          ? `🔝 Đỉnh tần suất Top 1–2: ${dayTop1_2.map((n) => String(n).padStart(2, '0')).join(', ')}`
+          : '';
+        reasoning.push([warmStr, peakStr].filter(Boolean).join(' | ') + '.');
+      }
     }
     if (monthHasData && monthData.dominantMainNumbers.length > 0) {
       reasoning.push(
@@ -859,7 +897,7 @@ export class CalendarAnalysisService {
       tabooSet, tabooSpecialSet,
       dayFreq, monthFreq, maxDayRate, maxMonthRate,
       combinedOddBias, under30Ratio,
-      dayHasData, monthHasData,
+      dayHasData, monthHasData, preferWarmTier,
     });
 
     return {
@@ -903,6 +941,7 @@ export class CalendarAnalysisService {
     under30Ratio: number;
     dayHasData: boolean;
     monthHasData: boolean;
+    preferWarmTier: boolean;
   }): CombinedTicket[] {
     const {
       records, dayData, monthData, activeWeekData, activeHourData,
@@ -910,7 +949,7 @@ export class CalendarAnalysisService {
       tabooSet, tabooSpecialSet,
       dayFreq, monthFreq, maxDayRate, maxMonthRate,
       combinedOddBias, under30Ratio,
-      dayHasData, monthHasData,
+      dayHasData, monthHasData, preferWarmTier,
     } = params;
 
     const pairKey = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
@@ -926,8 +965,14 @@ export class CalendarAnalysisService {
       : new Map<number, number>();
     const maxHourRate = Math.max(0.001, ...(activeHourData?.topMainNumbers ?? []).map((n) => n.rate));
 
-    const top5Day = new Set((dayData?.topMainNumbers ?? []).slice(0, 5).map((n) => n.number));
+    // Tiered day sets: Sweet Spot Top 3–6 gets highest bonus, Top 1–2 reduced, Top 7–10 mild
+    const dayTopAll = (dayData?.topMainNumbers ?? []).map((n) => n.number);
+    const dayTop1_2Set  = new Set(dayTopAll.slice(0, 2));
+    const dayWarm3_6Set = new Set(dayTopAll.slice(2, 6));
+    const daySupport7_10Set = new Set(dayTopAll.slice(6, 10));
+
     const top5Week = new Set((activeWeekData?.topMainNumbers ?? []).slice(0, 5).map((n) => n.number));
+
     const top5Hour = new Set((activeHourData?.topMainNumbers ?? []).slice(0, 5).map((n) => n.number));
     const top5Month = new Set((monthData?.dominantMainNumbers ?? []).slice(0, 5).map((n) => n.number));
 
@@ -947,8 +992,13 @@ export class CalendarAnalysisService {
       const oddEvenBonus = combinedOddBias > 0 ? (isOdd ? 0.06 : -0.06) : combinedOddBias < 0 ? (isOdd ? -0.06 : 0.06) : 0;
       const under30Bonus = isUnder30 ? (under30Ratio > 0.7 ? 0.06 : 0.03) : -0.03;
 
+      // Tiered day bonus: Sweet Spot Top 3–6 ưu tiên cao nhất khi preferWarmTier=true
+      const dayDominantBonus = preferWarmTier
+        ? (dayWarm3_6Set.has(num) ? 0.35 : dayTop1_2Set.has(num) ? 0.22 : daySupport7_10Set.has(num) ? 0.12 : 0)
+        : (dayTop1_2Set.has(num) ? 0.30 : dayWarm3_6Set.has(num) ? 0.24 : daySupport7_10Set.has(num) ? 0.12 : 0);
+
       const dominantBonus =
-        (top5Day.has(num) ? 0.30 : 0) +
+        dayDominantBonus +
         (top5Week.has(num) ? 0.18 : 0) +
         (top5Hour.has(num) ? 0.15 : 0) +
         (top5Month.has(num) ? 0.10 : 0);
@@ -1057,7 +1107,11 @@ export class CalendarAnalysisService {
 
       // Build label explaining why this ticket was chosen
       const sources: string[] = [];
-      if (top5Day.has(seed)) sources.push(`Chủ đạo ngày`);
+      const isDayAny = dayTop1_2Set.has(seed) || dayWarm3_6Set.has(seed) || daySupport7_10Set.has(seed);
+      if (isDayAny) {
+        const tier = dayWarm3_6Set.has(seed) ? ' (Vùng ấm)' : dayTop1_2Set.has(seed) ? ' (Đỉnh)' : '';
+        sources.push(`Chủ đạo ngày${tier}`);
+      }
       if (top5Week.has(seed)) sources.push(`Chủ đạo tuần`);
       if (top5Hour.has(seed)) sources.push(`Hoàng đạo ${activeHourData?.hour ?? ''}h`);
       if (top5Month.has(seed)) sources.push(`Chủ đạo tháng`);
