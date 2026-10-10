@@ -531,6 +531,39 @@ export class CalendarAnalysisService {
     const maxDayRate = Math.max(0.001, ...(dayData?.topMainNumbers ?? []).map((n) => n.rate));
     const maxMonthRate = Math.max(0.001, ...(monthData?.dominantMainNumbers ?? []).map((n) => n.rate));
 
+    // === LOCAL HEAT: tần suất 15 kỳ gần nhất ===
+    const LOCAL_WINDOW = 15;
+    const recentRecords = [...records]
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .slice(0, LOCAL_WINDOW);
+    const localCounts = new Map<number, number>();
+    recentRecords.forEach((r) => r.mainNumbers.forEach((n) => localCounts.set(n, (localCounts.get(n) ?? 0) + 1)));
+    const maxLocal = Math.max(1, ...localCounts.values());
+    const localExpected = LOCAL_WINDOW * (this.rules.mainCount / (this.rules.mainMax - this.rules.mainMin + 1));
+
+    // Số nóng cục bộ: xuất hiện ≥ 2x kỳ vọng cục bộ
+    const localHotSet = new Set<number>([...localCounts.entries()].filter(([, c]) => c >= localExpected * 2).map(([n]) => n));
+    // Số lạnh cục bộ: vắng hoàn toàn trong LOCAL_WINDOW kỳ
+    const allMainNums = Array.from({ length: this.rules.mainMax - this.rules.mainMin + 1 }, (_, i) => i + this.rules.mainMin);
+    const localColdSet = new Set<number>(allMainNums.filter((n) => (localCounts.get(n) ?? 0) === 0));
+
+    // === DEBT CYCLE: Top-10 global nhưng vắng >= 8 kỳ gần nhất ===
+    const DEBT_WINDOW = 12;
+    const debtWindowRecords = [...records]
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .slice(0, DEBT_WINDOW);
+    const debtWindowNums = new Set<number>(debtWindowRecords.flatMap((r) => r.mainNumbers));
+    const topGlobal10 = [...globalCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n]) => n);
+    // Số nợ = top-10 toàn lịch sử nhưng chưa ra trong DEBT_WINDOW kỳ gần nhất
+    const debtCycleSet = new Set<number>(topGlobal10.filter((n) => !debtWindowNums.has(n)));
+
+    // Special number local heat
+    const localSpecialCounts = new Map<number, number>();
+    recentRecords.forEach((r) => {
+      if (r.specialNumber) localSpecialCounts.set(r.specialNumber, (localSpecialCounts.get(r.specialNumber) ?? 0) + 1);
+    });
+    const localHotSpecials = [...localSpecialCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n]) => n);
+
     // 1. DÃY SỐ CẤM KỊ: Lấy tất cả số cấm kị của ngày đó và tháng đó
     const tabooSet = new Set<number>([
       ...(dayData?.tabooMainNumbers ?? []),
@@ -644,6 +677,7 @@ export class CalendarAnalysisService {
       const dayScore = dayHasData ? (dayFreq.get(num) ?? 0) / maxDayRate : 0;
       const monthScore = monthHasData ? (monthFreq.get(num) ?? 0) / maxMonthRate : 0;
       const globalScore = (globalCounts.get(num) ?? 0) / maxGlobal;
+      const localScore = (localCounts.get(num) ?? 0) / maxLocal;
 
       const oddEvenBonus = combinedOddBias > 0 ? (isOdd ? 0.08 : -0.08) : combinedOddBias < 0 ? (isOdd ? -0.08 : 0.08) : 0;
       const under30Bonus = isUnder30 ? (under30Ratio > 0.7 ? 0.08 : 0.04) : -0.04;
@@ -663,12 +697,25 @@ export class CalendarAnalysisService {
       }
       const monthDominantBonus = top5Month.has(num) ? 0.15 : 0;
 
+      // === LOCAL HEAT BONUS: số đang nóng cục bộ (15 kỳ gần nhất) ===
+      const localHeatBonus = localHotSet.has(num) ? 0.20 : 0.12 * localScore;
+
+      // === DEBT CYCLE BONUS: top-global nhưng vắng 12 kỳ → "nợ" cần bù ===
+      const debtBonus = debtCycleSet.has(num) ? 0.18 : 0;
+
+      // Penalize nếu số quá lạnh cục bộ (vắng toàn bộ 15 kỳ) TRỪ KHI nó là debt cycle
+      const localColdPenalty = localColdSet.has(num) && !debtCycleSet.has(num) ? -0.05 : 0;
+
       const totalScore =
-        0.35 * dayScore +
+        0.30 * dayScore +
         dayDominantBonus +
-        0.20 * monthScore +
+        0.15 * monthScore +
         monthDominantBonus +
-        0.20 * globalScore +
+        0.15 * globalScore +
+        0.15 * localScore +
+        localHeatBonus +
+        debtBonus +
+        localColdPenalty +
         oddEvenBonus +
         under30Bonus;
 
@@ -825,8 +872,9 @@ export class CalendarAnalysisService {
         if (dayHasData && dayData.specialEvenRatio >= 0.55 && !isOdd) specialParityBonus = 0.20;
         else if (dayHasData && dayData.specialOddRatio >= 0.55 && isOdd) specialParityBonus = 0.20;
 
+        const localSpecialBonus = (localSpecialCounts.get(orange) ?? 0) > 0 ? 0.15 : 0;
         const penalty = usedSpecials.has(orange) ? -0.25 : 0;
-        return { orange, score: 0.40 * ds + 0.25 * ms + 0.20 * linkScore + specialParityBonus + penalty };
+        return { orange, score: 0.35 * ds + 0.20 * ms + 0.15 * linkScore + specialParityBonus + localSpecialBonus + penalty };
       }).sort((a, b) => b.score - a.score || a.orange - b.orange);
 
       const bestOrange = rankedSpecials[0]?.orange ?? 1;
@@ -891,6 +939,25 @@ export class CalendarAnalysisService {
         .join(', ')}.`,
     );
 
+    // === REASONING: Local Heat + Debt Cycle + ĐB gần nhất ===
+    const localHotList = [...localHotSet].filter((n) => !tabooSet.has(n)).sort((a, b) => (localCounts.get(b) ?? 0) - (localCounts.get(a) ?? 0));
+    if (localHotList.length > 0) {
+      reasoning.push(
+        `🔥 Số nóng cục bộ (${LOCAL_WINDOW} kỳ gần nhất): ${localHotList.slice(0, 5).map((n) => `${String(n).padStart(2, '0')}(${localCounts.get(n)}/${LOCAL_WINDOW})`).join(', ')}.`,
+      );
+    }
+    const debtList = [...debtCycleSet].filter((n) => !tabooSet.has(n));
+    if (debtList.length > 0) {
+      reasoning.push(
+        `⏳ Số nợ chu kỳ (Top chủ đạo nhưng vắng ${DEBT_WINDOW} kỳ): ${debtList.map((n) => String(n).padStart(2, '0')).join(', ')}.`,
+      );
+    }
+    if (localHotSpecials.length > 0) {
+      reasoning.push(
+        `🎯 ĐB hay ra gần nhất (${LOCAL_WINDOW} kỳ): ${localHotSpecials.map((n) => `${n}(${localSpecialCounts.get(n)}lần)`).join(', ')}.`,
+      );
+    }
+
     const top10Tickets = this.buildTop10Tickets({
       records, dayData, monthData, activeWeekData, activeHourData,
       globalCounts, pairCounts, maxGlobal, maxPair,
@@ -898,6 +965,7 @@ export class CalendarAnalysisService {
       dayFreq, monthFreq, maxDayRate, maxMonthRate,
       combinedOddBias, under30Ratio,
       dayHasData, monthHasData, preferWarmTier,
+      localCounts, maxLocal, localHotSet, debtCycleSet,
     });
 
     return {
@@ -942,6 +1010,10 @@ export class CalendarAnalysisService {
     dayHasData: boolean;
     monthHasData: boolean;
     preferWarmTier: boolean;
+    localCounts: Map<number, number>;
+    maxLocal: number;
+    localHotSet: Set<number>;
+    debtCycleSet: Set<number>;
   }): CombinedTicket[] {
     const {
       records, dayData, monthData, activeWeekData, activeHourData,
@@ -950,6 +1022,7 @@ export class CalendarAnalysisService {
       dayFreq, monthFreq, maxDayRate, maxMonthRate,
       combinedOddBias, under30Ratio,
       dayHasData, monthHasData, preferWarmTier,
+      localCounts, maxLocal, localHotSet, debtCycleSet,
     } = params;
 
     const pairKey = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
@@ -988,6 +1061,7 @@ export class CalendarAnalysisService {
       const weekScore = activeWeekData && activeWeekData.totalDraws >= 5 ? (weekFreq.get(num) ?? 0) / maxWeekRate : 0;
       const hourScore = activeHourData && activeHourData.totalDraws >= 3 ? (hourFreq.get(num) ?? 0) / maxHourRate : 0;
       const globalScore = (globalCounts.get(num) ?? 0) / maxGlobal;
+      const localScore = (localCounts.get(num) ?? 0) / maxLocal;
 
       const oddEvenBonus = combinedOddBias > 0 ? (isOdd ? 0.06 : -0.06) : combinedOddBias < 0 ? (isOdd ? -0.06 : 0.06) : 0;
       const under30Bonus = isUnder30 ? (under30Ratio > 0.7 ? 0.06 : 0.03) : -0.03;
@@ -997,6 +1071,10 @@ export class CalendarAnalysisService {
         ? (dayWarm3_6Set.has(num) ? 0.35 : dayTop1_2Set.has(num) ? 0.22 : daySupport7_10Set.has(num) ? 0.12 : 0)
         : (dayTop1_2Set.has(num) ? 0.30 : dayWarm3_6Set.has(num) ? 0.24 : daySupport7_10Set.has(num) ? 0.12 : 0);
 
+      // Local heat bonus + debt cycle bonus
+      const localHeatBonus = localHotSet.has(num) ? 0.18 : 0.10 * localScore;
+      const debtBonus = debtCycleSet.has(num) ? 0.16 : 0;
+
       const dominantBonus =
         dayDominantBonus +
         (top5Week.has(num) ? 0.18 : 0) +
@@ -1004,12 +1082,15 @@ export class CalendarAnalysisService {
         (top5Month.has(num) ? 0.10 : 0);
 
       const score =
-        0.30 * dayScore +
-        0.20 * monthScore +
-        0.20 * weekScore +
-        0.15 * hourScore +
-        0.15 * globalScore +
+        0.25 * dayScore +
+        0.15 * monthScore +
+        0.18 * weekScore +
+        0.12 * hourScore +
+        0.12 * globalScore +
+        0.12 * localScore +
         dominantBonus +
+        localHeatBonus +
+        debtBonus +
         oddEvenBonus +
         under30Bonus;
 
@@ -1112,6 +1193,8 @@ export class CalendarAnalysisService {
         const tier = dayWarm3_6Set.has(seed) ? ' (Vùng ấm)' : dayTop1_2Set.has(seed) ? ' (Đỉnh)' : '';
         sources.push(`Chủ đạo ngày${tier}`);
       }
+      if (localHotSet.has(seed)) sources.push('Nóng gần đây');
+      if (debtCycleSet.has(seed)) sources.push('Nợ chu kỳ');
       if (top5Week.has(seed)) sources.push(`Chủ đạo tuần`);
       if (top5Hour.has(seed)) sources.push(`Hoàng đạo ${activeHourData?.hour ?? ''}h`);
       if (top5Month.has(seed)) sources.push(`Chủ đạo tháng`);
