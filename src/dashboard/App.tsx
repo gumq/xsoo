@@ -184,34 +184,32 @@ export default function App() {
         )
       : calendar?.calendarForecast;
 
-    const matrixService = useMemo(() => new TransitionMatrixService(defaultRules), []);
-    const matrixForecast = useMemo(() => {
-      if (!records.length) return null;
+    const matrixService = new TransitionMatrixService(defaultRules);
+    let matrixForecast = null;
+    if (records.length > 0) {
       try {
-        return matrixService.forecast(records, undefined, {
+        matrixForecast = matrixService.forecast(records, undefined, {
           scope: { type: matrixScopeType, value: matrixScopeValue },
           excludeBasisGreens: matrixExcludeBasis,
         });
       } catch {
-        return null;
+        matrixForecast = null;
       }
-    }, [records, matrixService, matrixScopeType, matrixScopeValue, matrixExcludeBasis]);
+    }
 
-    const lookupResult = useMemo(() => {
-      if (!records.length) return null;
-      return matrixService.lookupFollowers(records, {
-        green1: lookupGreen1,
-        green2: matrixLookupMode === 'pair' ? lookupGreen2 : undefined,
-        special: matrixLookupMode === 'greenSpecial' ? lookupSpecial : undefined,
-        scope: { type: matrixScopeType, value: matrixScopeValue },
-        limit: 12,
-      });
-    }, [records, matrixService, lookupGreen1, lookupGreen2, lookupSpecial, matrixLookupMode, matrixScopeType, matrixScopeValue]);
+    const lookupResult = records.length > 0
+      ? matrixService.lookupFollowers(records, {
+          green1: lookupGreen1,
+          green2: matrixLookupMode === 'pair' ? lookupGreen2 : undefined,
+          special: matrixLookupMode === 'greenSpecial' ? lookupSpecial : undefined,
+          scope: { type: matrixScopeType, value: matrixScopeValue },
+          limit: 12,
+        })
+      : null;
 
-    const topLeadPairs = useMemo(() => {
-      if (!records.length) return [];
-      return matrixService.getTopTransitionNetwork(records, 12);
-    }, [records, matrixService]);
+    const topLeadPairs = records.length > 0
+      ? matrixService.getTopTransitionNetwork(records, 12)
+      : [];
 
     return <main>
     {isStale && (
