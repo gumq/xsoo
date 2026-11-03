@@ -7,3 +7,13 @@
 .select-input{padding:.5rem .8rem;border-radius:.5rem;border:1px solid #64748b;background:rgba(15,23,42,.3);color:inherit;font:inherit;margin-left:.5rem}
 .ball.taboo{background:#ef4444;text-decoration:line-through;opacity:.85}
 .warning{background:rgba(239,68,68,.18);border:1px solid #ef4444;border-radius:.5rem;padding:.8rem 1rem;margin-bottom:1rem;color:#fca5a5}
+.matrix-ball-picker{display:flex;gap:.35rem;flex-wrap:wrap;margin:.5rem 0}
+.matrix-ball-picker .ball{cursor:pointer;opacity:.65;transition:all .15s ease}
+.matrix-ball-picker .ball:hover{opacity:1;transform:scale(1.1)}
+.matrix-ball-picker .ball.active{opacity:1;transform:scale(1.15);box-shadow:0 0 0 3px #2dd4bf}
+.matrix-bar-wrap{display:flex;align-items:center;gap:.75rem;width:100%}
+.matrix-bar-bg{flex:1;height:.6rem;background:rgba(148,163,184,.25);border-radius:.3rem;overflow:hidden}
+.matrix-bar-fill{height:100%;background:#2dd4bf;border-radius:.3rem}
+.badge-tag{display:inline-block;padding:.2rem .5rem;border-radius:.35rem;font-size:.75rem;font-weight:700;background:rgba(45,212,191,.2);color:#2dd4bf;margin-right:.4rem}
+.badge-tag.orange{background:rgba(251,146,60,.2);color:#fb923c}
+.badge-tag.purple{background:rgba(192,132,252,.2);color:#c084fc}

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import * as echarts from 'echarts';
 import type { Cache, EventRecord, Metadata, SpecialMetric } from '../core/domain';
 import { CalendarAnalysisService } from '../statistics/calendar-analysis-service';
+import { TransitionMatrixService, type TimeScope } from '../statistics/transition-matrix-service';
 import { defaultRules } from '../sync/synchronization-service';
 import './dashboard.css';
 
-type Tab = 'analysis' | 'green' | 'history' | 'calendar';
+type Tab = 'analysis' | 'green' | 'history' | 'calendar' | 'matrix';
 type Payload = { metadata: Metadata; cache: Cache; sourceStatus?: 'live' | 'fallback'; checkedAt?: string; history?: EventRecord[] };
 type IChingCast = { lines: number[]; hexagram: number; greens: number[]; orange: number; sourceDrawId: string; sourceDate: string };
 
@@ -61,6 +62,14 @@ export default function App() {
   const [selectedHour, setSelectedHour] = useState<'all' | 13 | 21>('all');
   const [selectedWeek, setSelectedWeek] = useState<'all' | 1 | 2 | 3 | 4 | 5>('all');
   const [excludeBasisGreens, setExcludeBasisGreens] = useState(true);
+  // Matrix Transition States
+  const [matrixScopeType, setMatrixScopeType] = useState<TimeScope>('all');
+  const [matrixScopeValue, setMatrixScopeValue] = useState<number>(() => new Date().getDate());
+  const [matrixExcludeBasis, setMatrixExcludeBasis] = useState<boolean>(false);
+  const [matrixLookupMode, setMatrixLookupMode] = useState<'single' | 'pair' | 'greenSpecial'>('pair');
+  const [lookupGreen1, setLookupGreen1] = useState<number>(4);
+  const [lookupGreen2, setLookupGreen2] = useState<number>(9);
+  const [lookupSpecial, setLookupSpecial] = useState<number>(5);
   const [iChingCast, setIChingCast] = useState<IChingCast | null>(null);
   const castIChing = (records: readonly EventRecord[]) => {
     if (!records.length) return;
@@ -175,6 +184,35 @@ export default function App() {
         )
       : calendar?.calendarForecast;
 
+    const matrixService = useMemo(() => new TransitionMatrixService(defaultRules), []);
+    const matrixForecast = useMemo(() => {
+      if (!records.length) return null;
+      try {
+        return matrixService.forecast(records, undefined, {
+          scope: { type: matrixScopeType, value: matrixScopeValue },
+          excludeBasisGreens: matrixExcludeBasis,
+        });
+      } catch {
+        return null;
+      }
+    }, [records, matrixService, matrixScopeType, matrixScopeValue, matrixExcludeBasis]);
+
+    const lookupResult = useMemo(() => {
+      if (!records.length) return null;
+      return matrixService.lookupFollowers(records, {
+        green1: lookupGreen1,
+        green2: matrixLookupMode === 'pair' ? lookupGreen2 : undefined,
+        special: matrixLookupMode === 'greenSpecial' ? lookupSpecial : undefined,
+        scope: { type: matrixScopeType, value: matrixScopeValue },
+        limit: 12,
+      });
+    }, [records, matrixService, lookupGreen1, lookupGreen2, lookupSpecial, matrixLookupMode, matrixScopeType, matrixScopeValue]);
+
+    const topLeadPairs = useMemo(() => {
+      if (!records.length) return [];
+      return matrixService.getTopTransitionNetwork(records, 12);
+    }, [records, matrixService]);
+
     return <main>
     {isStale && (
       <div className="warning">
@@ -188,6 +226,7 @@ export default function App() {
       <button className={tab === 'green' ? 'active-tab' : ''} onClick={() => setTab('green')}>Số xanh hay ra</button>
       <button className={tab === 'history' ? 'active-tab' : ''} onClick={() => setTab('history')}>Lịch sử 30 ngày</button>
       <button className={tab === 'calendar' ? 'active-tab' : ''} onClick={() => setTab('calendar')}>Phân tích lịch</button>
+      <button className={tab === 'matrix' ? 'active-tab' : ''} onClick={() => setTab('matrix')}>Ma trận chuyển tiếp (Bạc nhớ)</button>
     </nav>
     {tab === 'green' && <><section><h2>Top 15 số xanh xuất hiện nhiều nhất</h2><Chart options={greenChart(green.slice(0, 15))} /></section><section><h2>Bảng tần suất số xanh 01–35</h2><div className="table-wrap"><table><thead><tr><th>Hạng</th><th>Số xanh</th><th>Xuất hiện</th><th>Khoảng cách hiện tại</th><th>Chu kỳ TB</th></tr></thead><tbody>{green.map((item, index) => <tr key={item.number}><td>{index + 1}</td><td><span className="ball">{numberLabel(item.number)}</span></td><td>{item.count}</td><td>{item.gap} kỳ</td><td>{item.averageGap.toFixed(1)} kỳ</td></tr>)}</tbody></table></div></section></>}
     {tab === 'history' && <section><h2>Lịch sử kết quả 30 ngày gần nhất</h2><p className="muted">Từ {formatDateVN(startDateStr)} đến {formatDateVN(endDateStr)} (30 ngày gần nhất tính từ ngày hiện tại {formatDateVN(todayDateStr)} về trước), gồm {recentHistory.length} kỳ quay đã ghi nhận.</p><div className="table-wrap"><table><thead><tr><th>Kỳ</th><th>Ngày giờ</th><th>5 số xanh</th><th>ĐB</th></tr></thead><tbody>{recentHistory.map((item) => <tr key={item.drawId}><td>{item.drawId.replace('LOTTO535-', '#')}</td><td>{drawDateTime(item)}</td><td><span className="draw-balls">{item.mainNumbers.map((number) => <span className="ball" key={number}>{numberLabel(number)}</span>)}</span></td><td><span className="ball special">{numberLabel(item.specialNumber)}</span></td></tr>)}</tbody></table></div></section>}
@@ -908,6 +947,423 @@ export default function App() {
             ))}
           </ul>
         </section>
+      </>
+    )}
+    {tab === 'matrix' && (
+      <>
+        <section>
+          <h2>Ma trận chuyển tiếp liên kỳ (Bạc nhớ số xanh)</h2>
+          <p className="muted">
+            Phân tích quy luật chuyển tiếp xác suất từ kỳ quay trước sang kỳ quay tiếp theo: Khi kỳ trước xuất hiện một số xanh, cặp số xanh hoặc số xanh đi kèm số cam thì phiên tiếp theo thường xuất hiện những số xanh nào nhất.
+          </p>
+
+          <div className="selector-group">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
+              <span>Phạm vi ma trận:</span>
+              <div className="transition-filters" style={{ margin: 0 }}>
+                <button
+                  type="button"
+                  className={matrixScopeType === 'all' ? 'active-filter' : ''}
+                  onClick={() => setMatrixScopeType('all')}
+                >
+                  Toàn lịch sử
+                </button>
+                <button
+                  type="button"
+                  className={matrixScopeType === 'day' ? 'active-filter' : ''}
+                  onClick={() => setMatrixScopeType('day')}
+                >
+                  Theo Ngày
+                </button>
+                <button
+                  type="button"
+                  className={matrixScopeType === 'week' ? 'active-filter' : ''}
+                  onClick={() => setMatrixScopeType('week')}
+                >
+                  Theo Tuần
+                </button>
+                <button
+                  type="button"
+                  className={matrixScopeType === 'month' ? 'active-filter' : ''}
+                  onClick={() => setMatrixScopeType('month')}
+                >
+                  Theo Tháng
+                </button>
+              </div>
+            </label>
+
+            {matrixScopeType === 'day' && (
+              <label>
+                Ngày kỳ sau:
+                <select
+                  className="select-input"
+                  value={matrixScopeValue}
+                  onChange={(e) => setMatrixScopeValue(Number(e.target.value))}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>Ngày {d}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {matrixScopeType === 'week' && (
+              <label>
+                Tuần kỳ sau:
+                <select
+                  className="select-input"
+                  value={matrixScopeValue > 5 ? 1 : matrixScopeValue}
+                  onChange={(e) => setMatrixScopeValue(Number(e.target.value))}
+                >
+                  {[1, 2, 3, 4, 5].map((w) => (
+                    <option key={w} value={w}>Tuần {w}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {matrixScopeType === 'month' && (
+              <label>
+                Tháng kỳ sau:
+                <select
+                  className="select-input"
+                  value={matrixScopeValue > 12 ? 1 : matrixScopeValue}
+                  onChange={(e) => setMatrixScopeValue(Number(e.target.value))}
+                >
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                    <option key={m} value={m}>Tháng {m}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', marginLeft: 'auto' }}>
+              <input
+                type="checkbox"
+                checked={matrixExcludeBasis}
+                onChange={(e) => setMatrixExcludeBasis(e.target.checked)}
+              />
+              <span style={{ fontSize: '0.9rem' }}>Lọc bỏ số xanh đã ra ở kỳ trước</span>
+            </label>
+          </div>
+        </section>
+
+        {matrixForecast && (
+          <>
+            <section>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 style={{ marginBottom: '0.2rem' }}>Dự đoán phiên kế tiếp theo ma trận chuyển tiếp</h2>
+                  <p className="muted" style={{ margin: 0 }}>
+                    Chiếu 5 số xanh và ĐB của kỳ cơ sở vào ma trận lịch sử ({matrixForecast.targetScope.label}) để trích xuất các số kế tiếp có điểm xác suất cao nhất.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(148, 163, 184, 0.15)', padding: '0.5rem 0.8rem', borderRight: '4px solid #2dd4bf', borderRadius: '0.5rem' }}>
+                  <small style={{ fontWeight: 600 }}>Kỳ cơ sở ({matrixForecast.basisRecord.drawId.replace('LOTTO535-', '#')} - {matrixForecast.basisRecord.date.split('-').reverse().join('/')}):</small>
+                  <span className="draw-balls">
+                    {matrixForecast.basisRecord.mainNumbers.map((n) => (
+                      <span className="ball" key={n}>{numberLabel(n)}</span>
+                    ))}
+                    <span className="ball special">{numberLabel(matrixForecast.basisRecord.specialNumber)}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ margin: '1rem 0' }}>
+                <small className="muted" style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600 }}>
+                  Dàn {matrixForecast.candidatePool.length} số xanh chuyển tiếp tiềm năng nhất:
+                </small>
+                <div className="draw-balls">
+                  {matrixForecast.candidatePool.map((n) => (
+                    <span className="ball" key={n}>{numberLabel(n)}</span>
+                  ))}
+                </div>
+              </div>
+
+              <h3>3 Vé dự đoán ma trận tối ưu</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Vé</th>
+                      <th>ĐB</th>
+                      <th>5 số xanh</th>
+                      <th>Chiến lược</th>
+                      <th>Điểm Ma trận</th>
+                      <th>Cơ cấu</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matrixForecast.tickets.map((ticket) => {
+                      const oddCount = ticket.greens.filter((n) => n % 2 !== 0).length;
+                      const under30Count = ticket.greens.filter((n) => n < 30).length;
+                      return (
+                        <tr key={ticket.ticketIndex}>
+                          <td><b>Vé {ticket.ticketIndex}</b></td>
+                          <td><span className="ball special">{numberLabel(ticket.orange)}</span></td>
+                          <td>
+                            <span className="draw-balls">
+                              {ticket.greens.map((n) => (
+                                <span className="ball" key={n}>{numberLabel(n)}</span>
+                              ))}
+                            </span>
+                          </td>
+                          <td><span className="badge-tag">{ticket.label}</span></td>
+                          <td><strong>{ticket.compositeScore}</strong></td>
+                          <td><small className="muted">{oddCount}L/{ticket.greens.length - oddCount}C · {under30Count}&lt;30</small></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div style={{ marginTop: '1.2rem' }}>
+                <small className="muted" style={{ fontWeight: 600, display: 'block', marginBottom: '0.4rem' }}>
+                  Cơ sở suy luận ma trận:
+                </small>
+                <ul>
+                  {matrixForecast.reasoning.map((item, idx) => (
+                    <li key={idx} style={{ margin: '0.35rem 0', fontSize: '0.9rem' }}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          </>
+        )}
+
+        <section>
+          <h2>Công cụ tra cứu chuyển tiếp ma trận (Bạc nhớ tương tác)</h2>
+          <p className="muted">
+            Chọn một số xanh, cặp số xanh, hoặc số xanh đi cùng số cam để tra cứu: Trong lịch sử ({matrixScopeType === 'all' ? 'toàn bộ kỳ quay' : `theo ${matrixScopeType}`}) khi xuất hiện tổ hợp này thì phiên kế tiếp thường ra những số xanh nào.
+          </p>
+
+          <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={matrixLookupMode === 'pair' ? 'active-filter' : ''}
+              onClick={() => setMatrixLookupMode('pair')}
+            >
+              Cặp 2 số xanh (Ví dụ: 04 & 09)
+            </button>
+            <button
+              type="button"
+              className={matrixLookupMode === 'single' ? 'active-filter' : ''}
+              onClick={() => setMatrixLookupMode('single')}
+            >
+              1 Số xanh đơn lẻ (Ví dụ: 04)
+            </button>
+            <button
+              type="button"
+              className={matrixLookupMode === 'greenSpecial' ? 'active-filter' : ''}
+              onClick={() => setMatrixLookupMode('greenSpecial')}
+            >
+              Số xanh + Số cam (Ví dụ: 04 xanh & 05 cam)
+            </button>
+          </div>
+
+          <div className="two" style={{ alignItems: 'start' }}>
+            <article>
+              <h3 style={{ marginTop: 0 }}>
+                Chọn tổ hợp tra cứu kỳ trước:
+              </h3>
+
+              <div style={{ marginBottom: '1rem' }}>
+                <small className="muted" style={{ fontWeight: 600 }}>Số xanh thứ nhất (đang chọn: {numberLabel(lookupGreen1)}):</small>
+                <div className="matrix-ball-picker">
+                  {Array.from({ length: 35 }, (_, i) => i + 1).map((n) => (
+                    <span
+                      key={n}
+                      className={`ball ${n === lookupGreen1 ? 'active' : ''}`}
+                      onClick={() => setLookupGreen1(n)}
+                    >
+                      {numberLabel(n)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {matrixLookupMode === 'pair' && (
+                <div style={{ marginBottom: '1rem' }}>
+                  <small className="muted" style={{ fontWeight: 600 }}>Số xanh thứ hai (đang chọn: {numberLabel(lookupGreen2)}):</small>
+                  <div className="matrix-ball-picker">
+                    {Array.from({ length: 35 }, (_, i) => i + 1).map((n) => (
+                      <span
+                        key={n}
+                        className={`ball ${n === lookupGreen2 ? 'active' : ''}`}
+                        onClick={() => setLookupGreen2(n)}
+                      >
+                        {numberLabel(n)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {matrixLookupMode === 'greenSpecial' && (
+                <div style={{ marginBottom: '1rem' }}>
+                  <small className="muted" style={{ fontWeight: 600 }}>Số cam đặc biệt (đang chọn: {numberLabel(lookupSpecial)}):</small>
+                  <div className="matrix-ball-picker">
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
+                      <span
+                        key={n}
+                        className={`ball special ${n === lookupSpecial ? 'active' : ''}`}
+                        onClick={() => setLookupSpecial(n)}
+                      >
+                        {numberLabel(n)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </article>
+
+            <article>
+              <h3 style={{ marginTop: 0 }}>
+                Kết quả kỳ sau: {matrixLookupMode === 'pair' ? `sau cặp [${numberLabel(lookupGreen1)}, ${numberLabel(lookupGreen2)}]` : matrixLookupMode === 'single' ? `sau số ${numberLabel(lookupGreen1)}` : `sau số ${numberLabel(lookupGreen1)} + ĐB ${numberLabel(lookupSpecial)}`}
+              </h3>
+
+              {lookupResult ? (
+                <>
+                  <p className="muted">
+                    Tìm thấy <b>{lookupResult.matchesCount}</b> kỳ thỏa mãn điều kiện trong {lookupResult.totalSubsequentDraws} bước chuyển liên kỳ ({matrixScopeType === 'all' ? 'Toàn lịch sử' : `${matrixScopeType} ${matrixScopeValue}`}).
+                  </p>
+
+                  {lookupResult.matchesCount > 0 ? (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Hạng</th>
+                            <th>Số xanh kỳ sau</th>
+                            <th>Số lần về</th>
+                            <th>Tỷ lệ xuất hiện</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lookupResult.topFollowers.map((item, idx) => (
+                            <tr key={item.number}>
+                              <td>#{idx + 1}</td>
+                              <td><span className="ball">{numberLabel(item.number)}</span></td>
+                              <td><b>{item.count}</b> lần</td>
+                              <td>
+                                <div className="matrix-bar-wrap">
+                                  <div className="matrix-bar-bg">
+                                    <div
+                                      className="matrix-bar-fill"
+                                      style={{ width: `${Math.min(100, item.rate * 100)}%` }}
+                                    />
+                                  </div>
+                                  <span style={{ fontSize: '0.85rem', fontWeight: 600, minWidth: '3.5rem' }}>
+                                    {(item.rate * 100).toFixed(1)}%
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="muted" style={{ padding: '1rem', background: 'rgba(148, 163, 184, 0.1)', borderRadius: '0.5rem' }}>
+                      Chưa ghi nhận kỳ nào trong lịch sử xuất hiện tổ hợp này ở phạm vi đang chọn. Hãy thử đổi số hoặc chọn phạm vi Toàn lịch sử.
+                    </p>
+                  )}
+
+                  {lookupResult.recentMatches.length > 0 && (
+                    <div style={{ marginTop: '1.2rem' }}>
+                      <small className="muted" style={{ fontWeight: 600, display: 'block', marginBottom: '0.4rem' }}>
+                        Các kỳ đối chiếu thực tế gần nhất:
+                      </small>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Kỳ trước</th>
+                              <th>Kết quả kỳ trước</th>
+                              <th>Kỳ sau</th>
+                              <th>Kết quả kỳ sau</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {lookupResult.recentMatches.map((m) => (
+                              <tr key={m.basisDrawId}>
+                                <td>{m.basisDrawId.replace('LOTTO535-', '#')} ({m.basisDate.split('-').reverse().join('/')})</td>
+                                <td>
+                                  <span className="draw-balls">
+                                    {m.basisGreens.map((n) => (
+                                      <span className="ball" key={n}>{numberLabel(n)}</span>
+                                    ))}
+                                    <span className="ball special">{numberLabel(m.basisOrange)}</span>
+                                  </span>
+                                </td>
+                                <td>{m.nextDrawId.replace('LOTTO535-', '#')} ({m.nextDate.split('-').reverse().join('/')})</td>
+                                <td>
+                                  <span className="draw-balls">
+                                    {m.nextGreens.map((n) => (
+                                      <span className="ball" key={n}>{numberLabel(n)}</span>
+                                    ))}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="muted">Đang phân tích dữ liệu...</p>
+              )}
+            </article>
+          </div>
+        </section>
+
+        {topLeadPairs.length > 0 && (
+          <section>
+            <h2>Mạng lưới các cặp số dẫn dắt mạnh nhất (Tỷ lệ kế tiếp ≥ 40%)</h2>
+            <p className="muted">
+              Tổng hợp những cặp 2 số xanh khi ra cùng nhau ở kỳ trước thì kỳ tiếp theo có một số xanh nhất định xuất hiện với tần suất cực cao (tối thiểu 4 lần xuất hiện và tỷ lệ từ 40% trở lên).
+            </p>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cặp số kỳ trước</th>
+                    <th>Số xanh kỳ sau hay về</th>
+                    <th>Số kỳ cặp đã ra</th>
+                    <th>Số lần số sau xuất hiện</th>
+                    <th>Xác suất chuyển tiếp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topLeadPairs.map((pair, idx) => (
+                    <tr key={idx}>
+                      <td><span className="badge-tag purple">{pair.leadLabel}</span></td>
+                      <td><span className="ball">{numberLabel(pair.targetNumber)}</span></td>
+                      <td>{pair.matches} kỳ</td>
+                      <td><b>{pair.count}</b> lần</td>
+                      <td>
+                        <div className="matrix-bar-wrap" style={{ maxWidth: '200px' }}>
+                          <div className="matrix-bar-bg">
+                            <div
+                              className="matrix-bar-fill"
+                              style={{ width: `${Math.min(100, pair.rate * 100)}%`, background: '#c084fc' }}
+                            />
+                          </div>
+                          <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#c084fc' }}>
+                            {(pair.rate * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </>
     )}
   </main>;
