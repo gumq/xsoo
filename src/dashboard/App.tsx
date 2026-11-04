@@ -3,10 +3,11 @@ import * as echarts from 'echarts';
 import type { Cache, EventRecord, Metadata, SpecialMetric } from '../core/domain';
 import { CalendarAnalysisService } from '../statistics/calendar-analysis-service';
 import { TransitionMatrixService, type TimeScope } from '../statistics/transition-matrix-service';
+import { HybridAnalysisService, type HybridAnalysisResult } from '../statistics/hybrid-analysis-service';
 import { defaultRules } from '../sync/synchronization-service';
 import './dashboard.css';
 
-type Tab = 'analysis' | 'green' | 'history' | 'calendar' | 'matrix';
+type Tab = 'analysis' | 'green' | 'history' | 'calendar' | 'matrix' | 'hybrid';
 type Payload = { metadata: Metadata; cache: Cache; sourceStatus?: 'live' | 'fallback'; checkedAt?: string; history?: EventRecord[] };
 type IChingCast = { lines: number[]; hexagram: number; greens: number[]; orange: number; sourceDrawId: string; sourceDate: string };
 
@@ -211,6 +212,28 @@ export default function App() {
       ? matrixService.getTopTransitionNetwork(records, 12)
       : [];
 
+    const hybridService = new HybridAnalysisService(defaultRules);
+    let hybridResult: HybridAnalysisResult | null = null;
+    if (records.length > 0) {
+      try {
+        hybridResult = hybridService.forecastHybrid(
+          records,
+          calendar?.dayOfMonthAnalysis,
+          calendar?.monthAnalysis,
+          {
+            targetDay: selectedDay,
+            targetMonth: selectedMonth,
+            targetHour: selectedHour === 'all' ? undefined : selectedHour,
+            targetWeek: selectedWeek === 'all' ? undefined : selectedWeek,
+            excludeBasisGreens,
+            preferWarmTier: true,
+          },
+        );
+      } catch {
+        hybridResult = null;
+      }
+    }
+
     return <main>
     {isStale && (
       <div className="warning">
@@ -220,11 +243,12 @@ export default function App() {
     <header><div><h1>Lottto 5/35 — Phân tích dữ liệu</h1><p>5 số xanh (01–35) + số đặc biệt cam (01–12). Dữ liệu lịch sử, không phải cam kết dự đoán.</p></div><button onClick={() => setDark(!dark)}>Đổi giao diện</button></header>
     <section className="cards"><article><small>Tổng kỳ quay</small><strong>{metadata.totalDraws}</strong></article><article><small>Kỳ mới nhất</small><strong>{metadata.latestDraw ?? '—'}</strong></article><article><small>Kiểm tra dữ liệu</small><strong className={payload.sourceStatus === 'live' ? 'live-status' : 'fallback-status'}>{payload.sourceStatus === 'live' ? 'Nguồn trực tuyến ✓' : 'Dữ liệu deploy'}</strong><small>{payload.checkedAt ? new Date(payload.checkedAt).toLocaleString('vi-VN') : 'Không thể kiểm tra trực tuyến'}</small></article></section>
     <nav className="tabs">
+      <button className={tab === 'hybrid' ? 'active-tab' : ''} onClick={() => setTab('hybrid')}>⭐ Dự đoán Hợp nhất (Lịch × Ma trận)</button>
+      <button className={tab === 'calendar' ? 'active-tab' : ''} onClick={() => setTab('calendar')}>Phân tích lịch</button>
+      <button className={tab === 'matrix' ? 'active-tab' : ''} onClick={() => setTab('matrix')}>Ma trận chuyển tiếp (Bạc nhớ)</button>
       <button className={tab === 'analysis' ? 'active-tab' : ''} onClick={() => setTab('analysis')}>Phân tích ĐB</button>
       <button className={tab === 'green' ? 'active-tab' : ''} onClick={() => setTab('green')}>Số xanh hay ra</button>
       <button className={tab === 'history' ? 'active-tab' : ''} onClick={() => setTab('history')}>Lịch sử 30 ngày</button>
-      <button className={tab === 'calendar' ? 'active-tab' : ''} onClick={() => setTab('calendar')}>Phân tích lịch</button>
-      <button className={tab === 'matrix' ? 'active-tab' : ''} onClick={() => setTab('matrix')}>Ma trận chuyển tiếp (Bạc nhớ)</button>
     </nav>
     {tab === 'green' && <><section><h2>Top 15 số xanh xuất hiện nhiều nhất</h2><Chart options={greenChart(green.slice(0, 15))} /></section><section><h2>Bảng tần suất số xanh 01–35</h2><div className="table-wrap"><table><thead><tr><th>Hạng</th><th>Số xanh</th><th>Xuất hiện</th><th>Khoảng cách hiện tại</th><th>Chu kỳ TB</th></tr></thead><tbody>{green.map((item, index) => <tr key={item.number}><td>{index + 1}</td><td><span className="ball">{numberLabel(item.number)}</span></td><td>{item.count}</td><td>{item.gap} kỳ</td><td>{item.averageGap.toFixed(1)} kỳ</td></tr>)}</tbody></table></div></section></>}
     {tab === 'history' && <section><h2>Lịch sử kết quả 30 ngày gần nhất</h2><p className="muted">Từ {formatDateVN(startDateStr)} đến {formatDateVN(endDateStr)} (30 ngày gần nhất tính từ ngày hiện tại {formatDateVN(todayDateStr)} về trước), gồm {recentHistory.length} kỳ quay đã ghi nhận.</p><div className="table-wrap"><table><thead><tr><th>Kỳ</th><th>Ngày giờ</th><th>5 số xanh</th><th>ĐB</th></tr></thead><tbody>{recentHistory.map((item) => <tr key={item.drawId}><td>{item.drawId.replace('LOTTO535-', '#')}</td><td>{drawDateTime(item)}</td><td><span className="draw-balls">{item.mainNumbers.map((number) => <span className="ball" key={number}>{numberLabel(number)}</span>)}</span></td><td><span className="ball special">{numberLabel(item.specialNumber)}</span></td></tr>)}</tbody></table></div></section>}
@@ -1361,6 +1385,216 @@ export default function App() {
               </table>
             </div>
           </section>
+        )}
+      </>
+    )}
+    {tab === 'hybrid' && (
+      <>
+        <section>
+          <h2>⭐ Dự đoán Hợp nhất (Lịch × Ma trận Chuyển tiếp)</h2>
+          <p className="muted">
+            Mô hình lai kết hợp 2 tầng phân tích: <b>Chu kỳ Lịch</b> (ngày, tháng, khung giờ, số cấm kị, vùng ấm) và <b>Ma trận Bạc nhớ</b> (xung lực chuyển tiếp từ kết quả vừa nổ). Con số đạt chuẩn cả 2 hệ thống được gắn thẻ <b>🔥 Hội tụ kép</b> và ưu tiên tối đa.
+          </p>
+
+          <div className="selector-group">
+            <label>
+              Ngày dự đoán:
+              <select className="select-input" value={selectedDay} onChange={(e) => setSelectedDay(Number(e.target.value))}>
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={d}>Ngày {d}</option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Tháng:
+              <select className="select-input" value={selectedMonth} onChange={(e) => setSelectedMonth(Number(e.target.value))}>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={m}>Tháng {m}</option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Khung giờ:
+              <select className="select-input" value={selectedHour} onChange={(e) => setSelectedHour(e.target.value as 'all' | 13 | 21)}>
+                <option value="all">Tất cả khung giờ</option>
+                <option value="13">13h</option>
+                <option value="21">21h</option>
+              </select>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', marginLeft: 'auto' }}>
+              <input type="checkbox" checked={excludeBasisGreens} onChange={(e) => setExcludeBasisGreens(e.target.checked)} />
+              <span style={{ fontSize: '0.9rem' }}>Lọc bỏ 5 số xanh của kỳ vừa rồi</span>
+            </label>
+          </div>
+        </section>
+
+        {hybridResult ? (
+          <>
+            <section>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 style={{ marginBottom: '0.2rem' }}>Điểm Hội Tụ Vàng ({hybridResult.convergenceNumbers.length} số đồng thuận kép)</h2>
+                  <p className="muted" style={{ margin: 0 }}>
+                    Kỳ cơ sở {hybridResult.basisRecord.drawId.replace('LOTTO535-', '#')} ({hybridResult.basisRecord.date.split('-').reverse().join('/')}) ➔ Dự đoán cho {hybridResult.targetDateInfo.label}.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(148, 163, 184, 0.15)', padding: '0.5rem 0.8rem', borderRight: '4px solid #f59e0b', borderRadius: '0.5rem' }}>
+                  <small style={{ fontWeight: 600 }}>Kỳ vừa ra:</small>
+                  <span className="draw-balls">
+                    {hybridResult.basisRecord.mainNumbers.map((n) => (
+                      <span className="ball" key={n}>{numberLabel(n)}</span>
+                    ))}
+                    <span className="ball special">{numberLabel(hybridResult.basisRecord.specialNumber)}</span>
+                  </span>
+                </div>
+              </div>
+
+              {hybridResult.convergenceNumbers.length > 0 && (
+                <div style={{ margin: '1rem 0', padding: '1rem', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid #f59e0b', borderRadius: '0.5rem' }}>
+                  <small style={{ display: 'block', fontWeight: 700, color: '#f59e0b', marginBottom: '0.5rem' }}>
+                    ⭐ CÁC SỐ HỘI TỤ KÉP (ĐƯỢC CẢ LỊCH VÀ MA TRẬN ĐỀ XUẤT):
+                  </small>
+                  <div className="draw-balls">
+                    {hybridResult.convergenceNumbers.map((n) => (
+                      <span className="ball" key={n} style={{ background: '#f59e0b', boxShadow: '0 0 8px rgba(245,158,11,0.5)' }}>
+                        {numberLabel(n)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ margin: '1rem 0' }}>
+                <small className="muted" style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600 }}>
+                  Dàn 18 số Tinh tuyển Hợp nhất:
+                </small>
+                <div className="draw-balls">
+                  {hybridResult.candidatePool18.map((n) => {
+                    const isConv = hybridResult.convergenceNumbers.includes(n);
+                    return (
+                      <span className={`ball ${isConv ? 'active' : ''}`} key={n} style={isConv ? { background: '#f59e0b' } : {}}>
+                        {numberLabel(n)}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <h3>3 Bộ Vé Hợp Nhất Tối Ưu</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Vé</th>
+                      <th>ĐB</th>
+                      <th>5 số xanh</th>
+                      <th>Chiến lược Hợp nhất</th>
+                      <th>Điểm Hợp nhất</th>
+                      <th>Cơ cấu</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hybridResult.tickets.map((ticket) => {
+                      const oddCount = ticket.greens.filter((n) => n % 2 !== 0).length;
+                      const under30Count = ticket.greens.filter((n) => n < 30).length;
+                      return (
+                        <tr key={ticket.ticketIndex}>
+                          <td><b>Vé {ticket.ticketIndex}</b></td>
+                          <td><span className="ball special">{numberLabel(ticket.orange)}</span></td>
+                          <td>
+                            <span className="draw-balls">
+                              {ticket.greens.map((n) => (
+                                <span className="ball" key={n}>{numberLabel(n)}</span>
+                              ))}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="badge-tag">{ticket.label}</span>
+                            {ticket.tags.map((tg, i) => (
+                              <span key={i} className="badge-tag orange">{tg}</span>
+                            ))}
+                          </td>
+                          <td><strong style={{ color: '#2dd4bf' }}>{ticket.compositeScore}</strong></td>
+                          <td><small className="muted">{oddCount}L/{ticket.greens.length - oddCount}C · {under30Count}&lt;30</small></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section>
+              <h2>Bảng Soi Điểm Giao Thoa 2 Chiều (Top 15 Ứng viên)</h2>
+              <p className="muted">
+                Đối chiếu điểm số độc lập giữa mô hình Lịch và Ma trận Bạc nhớ để nhận diện các số đạt điểm hội tụ cao nhất và tránh số cấm kị.
+              </p>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Hạng</th>
+                      <th>Số</th>
+                      <th>Điểm Hợp nhất</th>
+                      <th>Điểm Lịch</th>
+                      <th>Điểm Ma trận</th>
+                      <th>Nhãn phân loại</th>
+                      <th>Cơ sở suy luận</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hybridResult.rankedNumbers.slice(0, 15).map((item, idx) => (
+                      <tr key={item.number} style={item.isConvergence ? { background: 'rgba(245, 158, 11, 0.08)' } : {}}>
+                        <td>#{idx + 1}</td>
+                        <td>
+                          <span className="ball" style={item.isConvergence ? { background: '#f59e0b' } : {}}>
+                            {numberLabel(item.number)}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="matrix-bar-wrap" style={{ minWidth: '140px' }}>
+                            <div className="matrix-bar-bg">
+                              <div
+                                className="matrix-bar-fill"
+                                style={{ width: `${Math.min(100, (item.hybridScore / 1.2) * 100)}%`, background: item.isConvergence ? '#f59e0b' : '#2dd4bf' }}
+                              />
+                            </div>
+                            <b style={{ color: item.isConvergence ? '#f59e0b' : '#2dd4bf' }}>{item.hybridScore}</b>
+                          </div>
+                        </td>
+                        <td>{item.calendarScore}</td>
+                        <td>{item.matrixScore}</td>
+                        <td>
+                          {item.tags.map((tg, i) => (
+                            <span key={i} className={`badge-tag ${tg.includes('Hội tụ') ? 'orange' : tg.includes('Cấm') ? '' : 'purple'}`}>
+                              {tg}
+                            </span>
+                          ))}
+                        </td>
+                        <td>
+                          <small className="muted">{item.reasons.slice(0, 2).join(' · ') || '—'}</small>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section>
+              <h2>Cơ sở suy luận Hợp nhất (Reasoning)</h2>
+              <ul>
+                {hybridResult.reasoning.map((item, idx) => (
+                  <li key={idx} style={{ margin: '0.4rem 0', fontSize: '0.9rem' }}>{item}</li>
+                ))}
+              </ul>
+            </section>
+          </>
+        ) : (
+          <p className="muted">Đang phân tích mô hình hợp nhất...</p>
         )}
       </>
     )}
