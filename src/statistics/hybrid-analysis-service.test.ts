@@ -94,6 +94,25 @@ describe('HybridAnalysisService', () => {
     expect(num22?.isConvergence).toBe(true);
     expect(num22?.tags).toContain('🔥 Hội tụ kép');
 
+    // Repeat prediction checks
+    expect(result.repeatPrediction).toBeDefined();
+    expect(result.repeatPrediction.candidates.length).toBe(5);
+    expect(result.repeatPrediction.candidates[0].recommendationTag).toContain('Ưu tiên rơi #1');
+    expect([1, 2]).toContain(result.repeatPrediction.predictedRepeatCount);
+
+    // Verify tickets have balanced Low/High and Odd/Even, and include repeat seeds
+    result.tickets.forEach((t) => {
+      expect(t.greens.length).toBe(5);
+      const lowCount = t.greens.filter((n) => n <= 17).length;
+      const evenCount = t.greens.filter((n) => n % 2 === 0).length;
+      // No extreme all-low or all-high
+      expect(lowCount).toBeGreaterThanOrEqual(1);
+      expect(lowCount).toBeLessThanOrEqual(4);
+      // No extreme all-even or all-odd
+      expect(evenCount).toBeGreaterThanOrEqual(1);
+      expect(evenCount).toBeLessThanOrEqual(4);
+    });
+
     // Taboo number 35 should not be in tickets
     result.tickets.forEach((t) => {
       expect(t.greens).not.toContain(35);

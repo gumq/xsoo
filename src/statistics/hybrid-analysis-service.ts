@@ -30,6 +30,26 @@ export interface HybridTicket {
   reasons: string[];
 }
 
+export interface RepeatCandidate {
+  number: number;
+  repeatCount: number;
+  totalOccurrences: number;
+  historicalRepeatRate: number; // Tỷ lệ lặp lại liên tiếp trong lịch sử
+  calendarScore: number;
+  matrixScore: number;
+  repeatScore: number; // Điểm tổng hợp khả năng lặp
+  isRecommended: boolean;
+  recommendationTag: string;
+  reasons: string[];
+}
+
+export interface RepeatPrediction {
+  predictedRepeatCount: 1 | 2;
+  predictedRepeatCountReason: string;
+  candidates: RepeatCandidate[]; // 5 số xanh của kỳ trước được chấm điểm
+  topRepeatNumbers: number[]; // 1 hoặc 2 số được khuyên chọn lặp
+}
+
 export interface HybridAnalysisResult {
   basisRecord: EventRecord;
   targetDateInfo: {
@@ -42,6 +62,7 @@ export interface HybridAnalysisResult {
   };
   candidatePool18: number[];
   convergenceNumbers: number[]; // Numbers with double endorsement
+  repeatPrediction: RepeatPrediction; // Bảng phân tích & dự đoán số lặp từ kỳ trước
   rankedNumbers: HybridScoredNumber[];
   tickets: HybridTicket[];
   reasoning: string[];
@@ -245,14 +266,25 @@ export class HybridAnalysisService {
     const candidatePool18 = validCandidates.slice(0, 18).map((s) => s.number);
     const convergenceNumbers = validCandidates.filter((s) => s.isConvergence).map((s) => s.number);
 
-    // 7. Assemble 3 Hybrid Tickets
+    // 7. Analyze Repeat Candidates from previous draw (basis record)
+    const repeatPrediction = this.analyzeRepeatCandidates(
+      records,
+      basis,
+      calendarScores,
+      matrixScores,
+      avoidNumbersSet,
+      dayWarm3_6Set,
+    );
+
+    // 8. Assemble 3 Hybrid Tickets with Strict Probability Balance (Low/High & Odd/Even) and Repeat Numbers
     const tickets = this.assembleHybridTickets(
       validCandidates,
+      repeatPrediction,
       calendarForecast.suggestedOrange,
       matrixForecast.tickets?.[0]?.orange ?? 1,
     );
 
-    // 8. Build detailed reasoning
+    // 9. Build detailed reasoning
     const targetLabel = [
       targetDay ? `Ngày ${targetDay}` : undefined,
       targetMonth ? `Tháng ${targetMonth}` : undefined,
@@ -271,6 +303,17 @@ export class HybridAnalysisService {
     if (convergenceNumbers.length > 0) {
       reasoning.push(
         `⭐ Tìm thấy ${convergenceNumbers.length} số "Hội tụ kép" (đạt chuẩn cả chu kỳ Lịch lẫn Ma trận kỳ trước): ${convergenceNumbers.map((n) => String(n).padStart(2, '0')).join(', ')}.`,
+      );
+    }
+
+    // Reasoning about repeat numbers
+    reasoning.push(
+      `🔁 Dự đoán số lặp từ kỳ trước: ${repeatPrediction.predictedRepeatCountReason}`,
+    );
+    const topRepeat = repeatPrediction.candidates[0];
+    if (topRepeat) {
+      reasoning.push(
+        `★ Số lặp tiềm năng nhất: Số ${String(topRepeat.number).padStart(2, '0')} (Điểm lặp ${topRepeat.repeatScore}, tỷ lệ nổ 2 kỳ liên tiếp ${(topRepeat.historicalRepeatRate * 100).toFixed(1)}%).`,
       );
     }
 
@@ -294,6 +337,7 @@ export class HybridAnalysisService {
       },
       candidatePool18,
       convergenceNumbers,
+      repeatPrediction,
       rankedNumbers: scoredList,
       tickets,
       reasoning,
@@ -301,10 +345,186 @@ export class HybridAnalysisService {
   }
 
   /**
-   * Assemble 3 hybrid tickets with ticket diversification across the 18 candidate pool.
+   * Analyze the 5 green numbers of the previous draw to predict which one(s) are most likely to repeat.
+   */
+  private analyzeRepeatCandidates(
+    records: readonly EventRecord[],
+    basis: EventRecord,
+    calendarScores: Map<number, number>,
+    matrixScores: Map<number, number>,
+    avoidNumbersSet: Set<number>,
+    dayWarm3_6Set: Set<number>,
+  ): RepeatPrediction {
+    const sorted = [...records].sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+    );
+    const basisNumbers = [...basis.mainNumbers].sort((a, b) => a - b);
+    const candidates: RepeatCandidate[] = [];
+
+    basisNumbers.forEach((num) => {
+      let repeatCount = 0;
+      let totalOccurrences = 0;
+
+      for (let i = 0; i < sorted.length - 1; i += 1) {
+        if (sorted[i].mainNumbers.includes(num)) {
+          totalOccurrences += 1;
+          if (sorted[i + 1].mainNumbers.includes(num)) {
+            repeatCount += 1;
+          }
+        }
+      }
+
+      const historicalRepeatRate = totalOccurrences > 0 ? repeatCount / totalOccurrences : 0;
+      const calScore = calendarScores.get(num) ?? 0.1;
+      const matScore = matrixScores.get(num) ?? 0.05;
+      const isTaboo = avoidNumbersSet.has(num);
+      const isWarm = dayWarm3_6Set.has(num);
+
+      // Điểm tiềm năng lặp: kết hợp tần suất lặp lịch sử (0.40), điểm Lịch (0.30), điểm Ma trận (0.30)
+      const repeatScore = parseFloat(
+        Math.max(
+          0,
+          0.40 * Math.min(1.0, historicalRepeatRate * 3.5) +
+            0.30 * calScore +
+            0.30 * matScore +
+            (isWarm ? 0.15 : 0) -
+            (isTaboo ? 1.0 : 0),
+        ).toFixed(3),
+      );
+
+      const reasons: string[] = [];
+      if (historicalRepeatRate > 0.18) {
+        reasons.push(`Tỷ lệ lặp liên tiếp cao (${(historicalRepeatRate * 100).toFixed(1)}%, ${repeatCount}/${totalOccurrences} kỳ).`);
+      } else {
+        reasons.push(`Tỷ lệ lặp lịch sử: ${(historicalRepeatRate * 100).toFixed(1)}% (${repeatCount}/${totalOccurrences} kỳ).`);
+      }
+      if (calScore >= 0.5) reasons.push('Chu kỳ lịch ngày/tháng ủng hộ.');
+      if (matScore >= 0.3) reasons.push('Xung lực ma trận bạc nhớ cao.');
+      if (isWarm) reasons.push('Thuộc vùng ấm ngọt của ngày.');
+      if (isTaboo) reasons.push('Cảnh báo: Thuộc danh sách cấm kị theo lịch.');
+
+      candidates.push({
+        number: num,
+        repeatCount,
+        totalOccurrences,
+        historicalRepeatRate: parseFloat(historicalRepeatRate.toFixed(3)),
+        calendarScore: parseFloat(calScore.toFixed(3)),
+        matrixScore: parseFloat(matScore.toFixed(3)),
+        repeatScore,
+        isRecommended: false,
+        recommendationTag: '',
+        reasons,
+      });
+    });
+
+    candidates.sort((a, b) => b.repeatScore - a.repeatScore || a.number - b.number);
+
+    // Gán nhãn cho các ứng viên
+    candidates.forEach((cand, idx) => {
+      if (idx === 0) {
+        cand.isRecommended = true;
+        cand.recommendationTag = '⭐ Ưu tiên rơi #1 (Khuyên chọn)';
+      } else if (idx === 1) {
+        cand.isRecommended = cand.repeatScore >= 0.35;
+        cand.recommendationTag = '⚡ Ưu tiên rơi #2 (Dự phòng lặp 2 số)';
+      } else if (idx === 2) {
+        cand.recommendationTag = 'Khả năng rơi vừa';
+      } else {
+        cand.recommendationTag = 'Ít có khả năng rơi lại';
+      }
+    });
+
+    // Dự đoán số lượng lặp:
+    // Theo phân phối siêu bội, 1 số lặp = 42.2%, 2 số lặp = 12.5%, >=1 số lặp = 56.1%
+    const top1 = candidates[0];
+    const top2 = candidates[1];
+    const shouldPredict2 = (top1?.repeatScore ?? 0) >= 0.55 && (top2?.repeatScore ?? 0) >= 0.45;
+    const predictedRepeatCount: 1 | 2 = shouldPredict2 ? 2 : 1;
+    const topRepeatNumbers = shouldPredict2 && top2
+      ? [top1.number, top2.number]
+      : [top1.number];
+
+    const predictedRepeatCountReason = shouldPredict2
+      ? `Kỳ này có 2 số (${String(top1.number).padStart(2, '0')}, ${String(top2.number).padStart(2, '0')}) đều có điểm tiềm năng lặp cao, dự đoán kỳ này có xung lực rơi 1–2 số.`
+      : `Theo xác suất thực tế (42,2% kỳ rơi đúng 1 số), ưu tiên chọn số ${String(top1.number).padStart(2, '0')} làm hạt giống số lặp.`;
+
+    return {
+      predictedRepeatCount,
+      predictedRepeatCountReason,
+      candidates,
+      topRepeatNumbers,
+    };
+  }
+
+  /**
+   * Helper to pick balanced 5-number combination (2-3 Low, 2-3 Even) given seeds and pool.
+   */
+  private pickBalancedTicket(
+    seeds: number[],
+    pool: number[],
+    scoreMap: Map<number, number>,
+  ): number[] {
+    const count = this.rules.mainCount;
+    const seedSet = new Set(seeds);
+    const available = pool.filter((n) => !seedSet.has(n));
+    available.sort((a, b) => (scoreMap.get(b) ?? 0) - (scoreMap.get(a) ?? 0));
+
+    const needed = count - seeds.length;
+    if (needed <= 0) return seeds.slice(0, count).sort((a, b) => a - b);
+
+    const candidateCombos: number[][] = [];
+    const generateCombos = (startIdx: number, current: number[]) => {
+      if (current.length === needed) {
+        candidateCombos.push([...current]);
+        return;
+      }
+      for (let i = startIdx; i < available.length; i += 1) {
+        current.push(available[i]);
+        generateCombos(i + 1, current);
+        current.pop();
+        if (candidateCombos.length > 400) return;
+      }
+    };
+
+    generateCombos(0, []);
+
+    let bestTicket: number[] | null = null;
+    let bestScore = -Infinity;
+
+    for (const combo of candidateCombos) {
+      const full = [...seeds, ...combo];
+      const lowCount = full.filter((n) => n <= 17).length;
+      const evenCount = full.filter((n) => n % 2 === 0).length;
+
+      const isBalancedLH = lowCount === 2 || lowCount === 3;
+      const isBalancedEO = evenCount === 2 || evenCount === 3;
+
+      let penalty = 0;
+      if (!isBalancedLH) penalty += 2.0;
+      if (!isBalancedEO) penalty += 2.0;
+      if (lowCount === 0 || lowCount === 5) penalty += 15.0; // Tuyệt đối tránh toàn Thấp/toàn Cao
+      if (evenCount === 0 || evenCount === 5) penalty += 15.0; // Tuyệt đối tránh toàn Chẵn/toàn Lẻ
+
+      const totalScore = full.reduce((s, n) => s + (scoreMap.get(n) ?? 0), 0) - penalty;
+      if (totalScore > bestScore) {
+        bestScore = totalScore;
+        bestTicket = full;
+      }
+    }
+
+    if (!bestTicket) {
+      bestTicket = [...seeds, ...available.slice(0, needed)];
+    }
+
+    return bestTicket.sort((a, b) => a - b);
+  }
+
+  /**
+   * Assemble 3 hybrid tickets with strict probability balance (Low/High & Odd/Even) and Repeat Numbers.
    */
   private assembleHybridTickets(
     rankedCandidates: HybridScoredNumber[],
+    repeatPrediction: RepeatPrediction,
     calOrange: number,
     matOrange: number,
   ): HybridTicket[] {
@@ -319,8 +539,17 @@ export class HybridAnalysisService {
 
     const tickets: HybridTicket[] = [];
 
-    // Vé 1: Đỉnh Hội Tụ (Golden Convergence Peak) - Top điểm cao nhất
-    const ticket1Greens = pool.slice(0, count).sort((a, b) => a - b);
+    const topRepeat1 = repeatPrediction.candidates[0]?.number;
+    const topRepeat2 = repeatPrediction.candidates[1]?.number;
+    const topRepeat3 = repeatPrediction.candidates[2]?.number;
+
+    // Vé 1: Đỉnh Hội Tụ + 1 Số Lặp Vàng (Top 1 lặp)
+    // Cân bằng Thấp/Cao (2-3) và Chẵn/Lẻ (2-3)
+    const seed1 = topRepeat1 !== undefined ? [topRepeat1] : [];
+    const ticket1Greens = this.pickBalancedTicket(seed1, pool, scoreMap);
+
+    const t1Low = ticket1Greens.filter((n) => n <= 17).length;
+    const t1Even = ticket1Greens.filter((n) => n % 2 === 0).length;
     tickets.push({
       ticketIndex: 1,
       greens: ticket1Greens,
@@ -328,26 +557,29 @@ export class HybridAnalysisService {
       compositeScore: parseFloat(
         (ticket1Greens.reduce((acc, n) => acc + (scoreMap.get(n) ?? 0), 0) / count).toFixed(3),
       ),
-      label: 'Đỉnh Hội Tụ (Lịch × Ma trận)',
-      tags: ['🔥 Hội tụ kép', '🔝 Điểm cao nhất'],
-      reasons: ['Tập trung các số có điểm giao thoa cao nhất giữa chu kỳ lịch và bạc nhớ kỳ trước.'],
+      label: 'Đỉnh Hội Tụ × 1 Số Lặp',
+      tags: [
+        '🔥 Hội tụ kép',
+        ...(topRepeat1 !== undefined ? [`🔁 Lặp số ${String(topRepeat1).padStart(2, '0')}`] : []),
+        `⚖️ ${t1Low}T-${5 - t1Low}C`,
+        `⚖️ ${t1Even}C-${5 - t1Even}L`,
+      ],
+      reasons: [
+        `Gắn số lặp tiềm năng nhất (${String(topRepeat1).padStart(2, '0')}) kết hợp top điểm hội tụ theo cấu trúc vàng ${t1Low} Thấp – ${5 - t1Low} Cao và ${t1Even} Chẵn – ${5 - t1Even} Lẻ.`,
+      ],
     });
 
-    // Vé 2: Bạc Nhớ Động × Vùng Ấm Lịch (Phân bổ mở rộng từ các số hội tụ tiếp theo)
-    // Giữ tối đa 2 số từ Vé 1, kết hợp các số hội tụ từ hạng 4–10
-    const ticket1Set = new Set(ticket1Greens);
-    const ticket2Greens: number[] = [ticket1Greens[1] ?? pool[0], ticket1Greens[3] ?? pool[1]];
-    const poolNext = pool.filter((n) => !ticket1Set.has(n));
-    for (const num of poolNext) {
-      if (ticket2Greens.length >= count) break;
-      ticket2Greens.push(num);
-    }
-    while (ticket2Greens.length < count) {
-      const remaining = pool.find((n) => !ticket2Greens.includes(n));
-      if (remaining !== undefined) ticket2Greens.push(remaining);
-      else break;
-    }
-    ticket2Greens.sort((a, b) => a - b);
+    // Vé 2: Bạc Nhớ Động × Vùng Ấm × Số Lặp Dự Phòng
+    // Gắn Top 2 repeat (hoặc cả 2 nếu predicted 2)
+    const seed2 =
+      repeatPrediction.predictedRepeatCount === 2 && topRepeat1 && topRepeat2
+        ? [topRepeat1, topRepeat2]
+        : topRepeat2 !== undefined
+          ? [topRepeat2]
+          : [];
+    const ticket2Greens = this.pickBalancedTicket(seed2, pool, scoreMap);
+    const t2Low = ticket2Greens.filter((n) => n <= 17).length;
+    const t2Even = ticket2Greens.filter((n) => n % 2 === 0).length;
     tickets.push({
       ticketIndex: 2,
       greens: ticket2Greens,
@@ -356,23 +588,26 @@ export class HybridAnalysisService {
         (ticket2Greens.reduce((acc, n) => acc + (scoreMap.get(n) ?? 0), 0) / count).toFixed(3),
       ),
       label: 'Bạc Nhớ Động × Vùng Ấm',
-      tags: ['⚡ Cặp mồi kỳ trước', '🌡️ Vùng ấm ngày'],
-      reasons: ['Hạt giống hội tụ kết hợp số vùng ấm và tín hiệu cặp số mồi từ kỳ trước.'],
+      tags: [
+        '⚡ Cặp mồi kỳ trước',
+        ...(seed2.map((s) => `🔁 Lặp số ${String(s).padStart(2, '0')}`)),
+        `⚖️ ${t2Low}T-${5 - t2Low}C`,
+        `⚖️ ${t2Even}C-${5 - t2Even}L`,
+      ],
+      reasons: [
+        `Tận dụng số lặp dự phòng và tín hiệu mồi ma trận, đạt chuẩn tỷ lệ cân bằng ${t2Low} Thấp – ${5 - t2Low} Cao và ${t2Even} Chẵn – ${5 - t2Even} Lẻ.`,
+      ],
     });
 
-    // Vé 3: Cân Bằng Chu Kỳ & Độ Lớn <30 (Phủ rộng các số tiềm năng còn lại trong dàn 18 số)
+    // Vé 3: Cân Bằng Chu Kỳ & Mở Rộng Độ Phủ
+    // Dùng số lặp 3 hoặc số chưa dùng ở vé 1 & 2 để tối ưu hóa diện phủ
     const usedIn1And2 = new Set([...ticket1Greens, ...ticket2Greens]);
-    const unusedInPool = pool.filter((n) => !usedIn1And2.has(n));
-    const ticket3Greens: number[] = [...unusedInPool.slice(0, count)];
-    // If not enough unique numbers, pull from pool with balance of parity
-    if (ticket3Greens.length < count) {
-      const candidates = pool.filter((n) => !ticket3Greens.includes(n));
-      for (const cand of candidates) {
-        if (ticket3Greens.length >= count) break;
-        ticket3Greens.push(cand);
-      }
-    }
-    ticket3Greens.sort((a, b) => a - b);
+    const unusedPool = pool.filter((n) => !usedIn1And2.has(n));
+    const seed3 = topRepeat3 && !usedIn1And2.has(topRepeat3) ? [topRepeat3] : [];
+    const candidatePool3 = unusedPool.length >= 5 ? unusedPool : pool;
+    const ticket3Greens = this.pickBalancedTicket(seed3, candidatePool3, scoreMap);
+    const t3Low = ticket3Greens.filter((n) => n <= 17).length;
+    const t3Even = ticket3Greens.filter((n) => n % 2 === 0).length;
     tickets.push({
       ticketIndex: 3,
       greens: ticket3Greens,
@@ -380,9 +615,15 @@ export class HybridAnalysisService {
       compositeScore: parseFloat(
         (ticket3Greens.reduce((acc, n) => acc + (scoreMap.get(n) ?? 0), 0) / count).toFixed(3),
       ),
-      label: 'Cân Bằng Chu Kỳ & Độ Lớn',
-      tags: ['⚖️ Cân bằng Chẵn/Lẻ', '🎯 Phủ độ lớn'],
-      reasons: ['Phủ các số tiềm năng còn lại trong dàn 18 số, cân đối chẵn lẻ và độ lớn < 30.'],
+      label: 'Cân Bằng Chu Kỳ & Độ Phủ',
+      tags: [
+        '🎯 Phủ dàn độc lập',
+        `⚖️ ${t3Low}T-${5 - t3Low}C`,
+        `⚖️ ${t3Even}C-${5 - t3Even}L`,
+      ],
+      reasons: [
+        `Mở rộng diện phủ sang các số tiềm năng độc lập, triệt tiêu dạng cực đoan, giữ vững cơ cấu ${t3Low} Thấp – ${5 - t3Low} Cao.`,
+      ],
     });
 
     return tickets;
