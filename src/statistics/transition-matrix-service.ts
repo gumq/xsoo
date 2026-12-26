@@ -64,6 +64,9 @@ export interface TopLeadPair {
   rate: number;
 }
 
+const compareTimestamp = (a: EventRecord, b: EventRecord) =>
+  a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0;
+
 export class TransitionMatrixService {
   constructor(private readonly rules: EventRules) {}
 
@@ -73,13 +76,12 @@ export class TransitionMatrixService {
   private getTransitionPairs(
     records: readonly EventRecord[],
     scope: { type: TimeScope; value?: number } = { type: 'all' },
+    alreadySorted = false,
   ): Array<{ prev: EventRecord; next: EventRecord }> {
     if (records.length < 2) return [];
 
-    // Sort chronologically ascending
-    const sorted = [...records].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-    );
+    // Sort chronologically ascending (timestamp ensures 13:00 comes before 21:00)
+    const sorted = alreadySorted ? records : [...records].sort(compareTimestamp);
 
     const pairs: Array<{ prev: EventRecord; next: EventRecord }> = [];
 
@@ -191,20 +193,26 @@ export class TransitionMatrixService {
       scope?: { type: TimeScope; value?: number };
       excludeBasisGreens?: boolean;
       poolSize?: number;
+      alreadySorted?: boolean;
     } = {},
   ): MatrixForecast {
-    const { scope = { type: 'all' }, excludeBasisGreens = false, poolSize = 18 } = options;
+    const {
+      scope = { type: 'all' },
+      excludeBasisGreens = false,
+      poolSize = 18,
+      alreadySorted = false,
+    } = options;
 
     // Pick latest record if basisRecord is not provided
     const basis =
       basisRecord ??
-      [...records].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()).at(-1);
+      (alreadySorted ? records.at(-1) : [...records].sort(compareTimestamp).at(-1));
 
     if (!basis) {
       throw new Error('Không có bản ghi cơ sở để dự đoán ma trận.');
     }
 
-    const pairs = this.getTransitionPairs(records, scope);
+    const pairs = this.getTransitionPairs(records, scope, alreadySorted);
     const scopeLabel =
       scope.type === 'day' && scope.value
         ? `Ngày ${scope.value}`

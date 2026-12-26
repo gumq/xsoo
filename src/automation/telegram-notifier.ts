@@ -1,0 +1,213 @@
+import type { MetaLearningReport, PredictionSnapshot } from '../core/domain';
+import { formatVnDate } from '../core/vn-time';
+import { getEnv } from './env';
+
+export interface TelegramSendResult {
+  ok: boolean;
+  skipped?: boolean;
+  error?: string;
+}
+
+export interface TelegramNotifierAdapter {
+  isConfigured(): boolean;
+  sendMessage(htmlText: string): Promise<TelegramSendResult>;
+}
+
+const pad2 = (value: number) => String(value).padStart(2, '0');
+const fmtBalls = (nums: readonly number[]) => nums.map(pad2).join(' - ');
+const escapeHtml = (value: string) =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+const signalLabel = (quality: MetaLearningReport['signalQuality']) => {
+  if (quality === 'strong') return '🟢 Tín hiệu rõ';
+  if (quality === 'moderate') return '🟡 Tín hiệu trung bình';
+  return '⚪ Tín hiệu nhiễu (sát ngẫu nhiên)';
+};
+
+export function isTelegramConfigured(): boolean {
+  return Boolean(getEnv('TELEGRAM_BOT_TOKEN') && getEnv('TELEGRAM_CHAT_ID'));
+}
+
+export async function sendTelegramMessage(htmlText: string): Promise<TelegramSendResult> {
+  const token = getEnv('TELEGRAM_BOT_TOKEN');
+  const chatId = getEnv('TELEGRAM_CHAT_ID');
+  if (!token || !chatId) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'Thiếu biến môi trường TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID.',
+    };
+  }
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: htmlText,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      return { ok: false, error: `Telegram HTTP ${response.status}: ${body.slice(0, 200)}` };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export class DefaultTelegramNotifier implements TelegramNotifierAdapter {
+  public isConfigured(): boolean {
+    return isTelegramConfigured();
+  }
+
+  public sendMessage(htmlText: string): Promise<TelegramSendResult> {
+    return sendTelegramMessage(htmlText);
+  }
+}
+
+export function formatPredictionTelegramMessage(
+  snapshot: PredictionSnapshot,
+  report: MetaLearningReport,
+): string {
+  const slotLabel = `${pad2(snapshot.targetHour)}h00`;
+  const dateLabel = formatVnDate(snapshot.targetDate);
+  const drawLabel = snapshot.expectedDrawId.replace('LOTTO535-', '#');
+  const basisLabel = snapshot.basisDrawId ? snapshot.basisDrawId.replace('LOTTO535-', '#') : '—';
+  const basisBalls = snapshot.basisGreens.length
+    ? `[${fmtBalls(snapshot.basisGreens)}] | ĐB ${pad2(snapshot.basisOrange ?? 0)}`
+    : 'Chưa có';
+
+  const ticketsLines = snapshot.coverageTickets
+    .map(
+      (ticket, index) =>
+        `  • Vé ${index + 1}: <b>${fmtBalls(ticket.greens)}</b> | ĐB <b>${pad2(ticket.orange)}</b>`,
+    )
+    .join('\n');
+
+  const topModels = report.modelPerformances
+    .slice(0, 3)
+    .map(
+      (model, index) =>
+        `  ${index + 1}. ${escapeHtml(model.label)} — <b>${(model.weight * 100).toFixed(1)}%</b> (TB ${model.averageGreenHits.toFixed(2)} xanh)`,
+    )
+    .join('\n');
+
+  const noteLines = report.playbookNotes
+    .slice(0, 3)
+    .map((note) => `  • <i>${escapeHtml(note.title)}</i>`)
+    .join('\n');
+
+  return [
+    `🎯 <b>DỰ ĐOÁN LOTTO 5/35 — KỲ ${slotLabel}</b>`,
+    `📅 Ngày: <b>${dateLabel}</b> · Kỳ dự kiến: <b>${drawLabel}</b>`,
+    `🔎 Kỳ cơ sở: ${basisLabel} → ${basisBalls}`,
+    `📡 Độ rõ tín hiệu 30 ngày: ${signalLabel(snapshot.signalQuality)}`,
+    '',
+    `⭐ <b>BỘ CHỐT CHÍNH (Meta-Ensemble):</b>`,
+    `  🟢 Xanh: <b>${fmtBalls(snapshot.primaryPick.greens)}</b>`,
+    `  🟠 ĐB: <b>${pad2(snapshot.primaryPick.orange)}</b>`,
+    '',
+    `🎟 <b>3 VÉ PHỦ TỐI ƯU (15 số xanh không trùng):</b>`,
+    ticketsLines,
+    '',
+    `📊 <b>Top 3 thuật toán mạnh nhất 30 ngày:</b>`,
+    topModels,
+    '',
+    `📝 <b>Lưu ý kỳ này:</b>`,
+    noteLines,
+    '',
+    `<i>⏰ Hệ thống sẽ tự đối chiếu kết quả lúc ${snapshot.targetHour === 13 ? '13h10' : '21h11'}. Dữ liệu thống kê mang tính tham khảo.</i>`,
+  ].join('\n');
+}
+
+export function formatComparisonTelegramMessage(
+  snapshot: PredictionSnapshot,
+  updatedReport?: MetaLearningReport,
+): string {
+  const ev = snapshot.evaluation;
+  if (!ev) {
+    return formatPendingDrawTelegramMessage(snapshot.targetDate, snapshot.targetHour, snapshot);
+  }
+
+  const slotLabel = `${pad2(snapshot.targetHour)}h00`;
+  const dateLabel = formatVnDate(snapshot.targetDate);
+  const drawLabel = ev.actualDrawId.replace('LOTTO535-', '#');
+  const lockLabel = snapshot.scheduledSlot === '08:00'
+    ? '08h00'
+    : snapshot.scheduledSlot === '17:00'
+      ? '17h00'
+      : 'chốt tay';
+
+  const ticketLines = ev.ticketResults
+    .map((res) => {
+      const ticket = snapshot.coverageTickets[res.ticketIndex - 1];
+      const orangeMark = res.orangeHit ? '✅' : '❌';
+      const matchedText = res.matchedGreens.length ? fmtBalls(res.matchedGreens) : '—';
+      return `  • Vé ${res.ticketIndex}: <b>${res.greenHits}/5</b> xanh (${matchedText}) · ĐB ${pad2(ticket?.orange ?? 0)} ${orangeMark}`;
+    })
+    .join('\n');
+
+  const sortedModels = [...ev.modelResults].sort(
+    (a, b) => b.greenHits + (b.orangeHit ? 2 : 0) - (a.greenHits + (a.orangeHit ? 2 : 0)),
+  );
+  const modelLines = sortedModels
+    .map((m, idx) => {
+      const crown = idx === 0 ? '🏆 ' : '  ';
+      return `${crown}${escapeHtml(m.label)}: <b>${m.greenHits}/5</b> xanh · ĐB ${m.orangeHit ? '✅' : '❌'}`;
+    })
+    .join('\n');
+
+  const matchedLabel = ev.matchedGreens.length ? fmtBalls(ev.matchedGreens) : 'Không trúng';
+  const missedLabel = ev.missedGreens.length ? fmtBalls(ev.missedGreens) : 'Không sai';
+
+  const learningLine = updatedReport
+    ? [
+        '',
+        `🧠 <b>Cập nhật tự học 30 ngày (${updatedReport.evaluatedDraws} kỳ):</b>`,
+        `  • Dẫn đầu: <b>${escapeHtml(updatedReport.modelPerformances[0]?.label ?? '—')}</b> (${((updatedReport.modelPerformances[0]?.weight ?? 0) * 100).toFixed(1)}%)`,
+        `  • TB Meta-Ensemble: <b>${updatedReport.metaSummary.averageGreenHits.toFixed(2)}</b> xanh/kỳ (mốc ${updatedReport.metaSummary.baselineGreenHits.toFixed(2)}) · ĐB ${(updatedReport.metaSummary.orangeHitRate * 100).toFixed(1)}%`,
+      ].join('\n')
+    : '';
+
+  return [
+    `📊 <b>ĐỐI CHIẾU KẾT QUẢ LOTTO 5/35 — KỲ ${slotLabel}</b>`,
+    `📅 Ngày: <b>${dateLabel}</b> · Kỳ thực tế: <b>${drawLabel}</b>`,
+    `🏁 <b>Thực tế:</b> <b>${fmtBalls(ev.actualGreens)}</b> | ĐB <b>${pad2(ev.actualOrange)}</b>`,
+    '',
+    `⭐ <b>Bộ chốt chính (${lockLabel}):</b> ${fmtBalls(snapshot.primaryPick.greens)} | ĐB ${pad2(snapshot.primaryPick.orange)}`,
+    `  ✅ Trúng: <b>${ev.greenHits}/5</b> xanh (${matchedLabel})`,
+    `  ❌ Trượt: ${missedLabel}`,
+    `  🟠 ĐB cam: ${ev.orangeHit ? '<b>✅ ĐÚNG</b>' : '❌ Chưa trúng'}`,
+    '',
+    `🎟 <b>3 vé phủ:</b> tổng trúng <b>${ev.coverageTotalGreenHits}/5</b> xanh · ĐB ${ev.coverageOrangeHit ? '✅ Có vé trúng' : '❌ Trượt'}`,
+    ticketLines,
+    '',
+    `🔎 <b>Kết quả từng tab riêng lẻ kỳ này:</b>`,
+    modelLines,
+    learningLine,
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+export function formatPendingDrawTelegramMessage(
+  targetDate: string,
+  targetHour: 13 | 21,
+  snapshot: PredictionSnapshot | null,
+): string {
+  const slotLabel = `${pad2(targetHour)}h00`;
+  const dateLabel = formatVnDate(targetDate);
+  const pickText = snapshot
+    ? `\nBộ đã chốt: <b>${fmtBalls(snapshot.primaryPick.greens)}</b> | ĐB <b>${pad2(snapshot.primaryPick.orange)}</b>`
+    : '';
+  return [
+    `⏳ <b>CHƯA CÓ KẾT QUẢ KỲ ${slotLabel} (${dateLabel})</b>`,
+    `Nguồn kết quả trực tuyến chưa cập nhật kỳ quay này sau các lần thử tự động.`,
+    `Snapshot vẫn được giữ ở trạng thái chờ và sẽ tự đối chiếu ngay khi có dữ liệu mới (trên web hoặc lần chạy kế tiếp).${pickText}`,
+  ].join('\n');
+}

@@ -135,5 +135,212 @@ export interface CalendarAnalysis {
   calendarForecast: CalendarForecast;
   calendarForecasts?: CalendarForecast[];
 }
-export interface Statistics { generatedAt: string; drawCount: number; frequency: NumberMetric[]; specialFrequency: SpecialMetric[]; specialByHour: Record<string, SpecialMetric[]>; specialAssociations: Record<string, SpecialAssociation[]>; mainAssociations: Record<string, SpecialAssociation[]>; monthlyDominantSpecials: MonthlyDominantSpecial[]; recentPatternAnalysis: RecentPatternAnalysis; specialTransitions: Record<string, SpecialAssociation[]>; specialTransitionsByHour: Record<string, Record<string, SpecialAssociation[]>>; specialBacktest: SpecialBacktest; comboBacktests: ComboBacktest[]; coverageBacktest: CoverageBacktest; coverageBacktests: CoverageStrategyBacktest[]; greenForecast: GreenForecast; greenForecasts: GreenForecast[]; greenBacktest: GreenBacktest; greenModelBacktests: GreenModelBacktest[]; predictionHistory: PredictionHistoryItem[]; recommendations: Recommendation[]; pairs: Array<{ key: string; count: number }>; distributions: { oddEven: Record<string, number>; highLow: Record<string, number>; sums: number[]; }; rollingMeans: number[]; calendarAnalysis: CalendarAnalysis; }
+export type MetaModelId =
+  | 'hybrid'
+  | 'calendar'
+  | 'matrix'
+  | 'green-ensemble'
+  | 'recent-pattern'
+  | 'special-transition';
+
+export interface MetaModelPick {
+  id: MetaModelId;
+  label: string;
+  greens: number[];
+  orange: number;
+  tickets: CoverageTicket[];
+  candidatePool: number[];
+}
+
+export interface MetaModelPerformance {
+  id: MetaModelId;
+  label: string;
+  evaluated: number;
+  weight: number;
+  hourWeight: number;
+  averageGreenHits: number;
+  greenAnyHitRate: number;
+  greenAtLeast3HitRate: number;
+  orangeHitRate: number;
+  coverageUnionAvgGreens: number;
+  coverageOrangeAnyHitRate: number;
+  coverageJointHitRate: number;
+  weightedReward: number;
+  baselineReward: number;
+  liftOverBaseline: number;
+  hour13Evaluated: number;
+  hour13AvgGreens: number;
+  hour13OrangeRate: number;
+  hour21Evaluated: number;
+  hour21AvgGreens: number;
+  hour21OrangeRate: number;
+  trend: 'hot' | 'steady' | 'cooling';
+}
+
+export interface MetaRankedNumber {
+  number: number;
+  score: number;
+  consensusCount: number;
+  supportingModels: string[];
+  tags: string[];
+}
+
+export interface MetaPlaybookNote {
+  id: string;
+  category: 'leader' | 'hour' | 'consensus' | 'repeat' | 'structure' | 'discipline';
+  title: string;
+  detail: string;
+  evidence: string;
+  tone: 'positive' | 'caution' | 'info';
+}
+
+export interface MetaEvaluationRecord {
+  drawId: string;
+  date: string;
+  hour: 13 | 21;
+  timestamp: string;
+  predictedGreens: number[];
+  predictedOrange: number;
+  predictedTickets: CoverageTicket[];
+  actualGreens: number[];
+  actualOrange: number;
+  matchedGreens: number[];
+  missedGreens: number[];
+  greenHits: number;
+  orangeHit: boolean;
+  coverageGreenHits: number;
+  coverageOrangeHit: boolean;
+  bestTicketIndex: number;
+  bestTicketGreenHits: number;
+  bestModelLabel: string;
+  bestModelGreenHits: number;
+  bestModelOrangeHit: boolean;
+  modelResults: Array<{
+    id: MetaModelId;
+    label: string;
+    greens: number[];
+    orange: number;
+    greenHits: number;
+    orangeHit: boolean;
+  }>;
+}
+
+export interface MetaCoverageTicket {
+  ticketIndex: number;
+  label: string;
+  greens: number[];
+  orange: number;
+  supportingModels: string[];
+  lowCount: number;
+  evenCount: number;
+  under30Count: number;
+  repeatCount: number;
+}
+
+export interface MetaLearningReport {
+  generatedAt: string;
+  windowDays: number;
+  startDate: string;
+  endDate: string;
+  evaluatedDraws: number;
+  signalQuality: 'strong' | 'moderate' | 'noisy';
+  signalSummary: string;
+  targetSlot: {
+    date: string;
+    hour: 13 | 21;
+    drawId: string;
+    basisDrawId: string | null;
+    basisGreens: number[];
+    basisOrange: number | null;
+  };
+  primaryPick: {
+    greens: number[];
+    orange: number;
+    consensusGreenCount: number;
+    orangeConsensusCount: number;
+  };
+  coverageTickets: MetaCoverageTicket[];
+  rankedGreens: MetaRankedNumber[];
+  rankedOranges: MetaRankedNumber[];
+  modelPerformances: MetaModelPerformance[];
+  modelCurrentPicks: MetaModelPick[];
+  playbookNotes: MetaPlaybookNote[];
+  learnedRules: {
+    preferRepeatFromBasis: boolean;
+    repeat30DayRate: number;
+    convergence3PlusHitRate: number;
+    singleModelHitRate: number;
+    tabooLeakRate: number;
+    balancedStructureRate: number;
+  };
+  metaSummary: {
+    averageGreenHits: number;
+    baselineGreenHits: number;
+    greenAnyHitRate: number;
+    greenAtLeast3HitRate: number;
+    orangeHitRate: number;
+    baselineOrangeHitRate: number;
+    coverageUnionAvgGreens: number;
+    coverageOrangeAnyHitRate: number;
+    coverageJointHitRate: number;
+  };
+  recentEvaluations: MetaEvaluationRecord[];
+}
+
+export interface PredictionSnapshotEvaluation {
+  checkedAt: string;
+  actualDrawId: string;
+  actualTimestamp: string;
+  actualGreens: number[];
+  actualOrange: number;
+  matchedGreens: number[];
+  missedGreens: number[];
+  greenHits: number;
+  orangeHit: boolean;
+  coverageTotalGreenHits: number;
+  coverageOrangeHit: boolean;
+  ticketResults: Array<{
+    ticketIndex: number;
+    matchedGreens: number[];
+    greenHits: number;
+    orangeHit: boolean;
+  }>;
+  modelResults: Array<{
+    id: MetaModelId;
+    label: string;
+    greenHits: number;
+    orangeHit: boolean;
+    matchedGreens: number[];
+  }>;
+  summaryNote: string;
+  checkNotifiedAt: string | null;
+}
+
+export interface PredictionSnapshot {
+  key: string;
+  targetDate: string;
+  targetHour: 13 | 21;
+  expectedDrawId: string;
+  createdAt: string;
+  scheduledSlot: '08:00' | '17:00' | 'manual';
+  basisDrawId: string | null;
+  basisGreens: number[];
+  basisOrange: number | null;
+  primaryPick: { greens: number[]; orange: number };
+  coverageTickets: CoverageTicket[];
+  modelPicks: Array<{
+    id: MetaModelId;
+    label: string;
+    greens: number[];
+    orange: number;
+    weight: number;
+  }>;
+  playbookHighlights: string[];
+  signalQuality: 'strong' | 'moderate' | 'noisy';
+  predictNotifiedAt: string | null;
+  status: 'pending' | 'evaluated';
+  evaluation: PredictionSnapshotEvaluation | null;
+}
+
+export interface Statistics { generatedAt: string; drawCount: number; frequency: NumberMetric[]; specialFrequency: SpecialMetric[]; specialByHour: Record<string, SpecialMetric[]>; specialAssociations: Record<string, SpecialAssociation[]>; mainAssociations: Record<string, SpecialAssociation[]>; monthlyDominantSpecials: MonthlyDominantSpecial[]; recentPatternAnalysis: RecentPatternAnalysis; specialTransitions: Record<string, SpecialAssociation[]>; specialTransitionsByHour: Record<string, Record<string, SpecialAssociation[]>>; specialBacktest: SpecialBacktest; comboBacktests: ComboBacktest[]; coverageBacktest: CoverageBacktest; coverageBacktests: CoverageStrategyBacktest[]; greenForecast: GreenForecast; greenForecasts: GreenForecast[]; greenBacktest: GreenBacktest; greenModelBacktests: GreenModelBacktest[]; predictionHistory: PredictionHistoryItem[]; recommendations: Recommendation[]; pairs: Array<{ key: string; count: number }>; distributions: { oddEven: Record<string, number>; highLow: Record<string, number>; sums: number[]; }; rollingMeans: number[]; calendarAnalysis: CalendarAnalysis; metaLearning?: MetaLearningReport; }
 export interface Cache { generatedAt: string; statistics: Statistics; }

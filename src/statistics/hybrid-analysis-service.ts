@@ -1,11 +1,15 @@
 import type {
+  CalendarForecast,
   DayOfMonthAnalysis,
   EventRecord,
   EventRules,
   MonthAnalysis,
 } from '../core/domain';
 import { CalendarAnalysisService } from './calendar-analysis-service';
-import { TransitionMatrixService } from './transition-matrix-service';
+import { TransitionMatrixService, type MatrixForecast } from './transition-matrix-service';
+
+const compareTimestamp = (a: EventRecord, b: EventRecord) =>
+  a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0;
 
 export interface HybridScoredNumber {
   number: number;
@@ -93,6 +97,9 @@ export class HybridAnalysisService {
       basisRecord?: EventRecord;
       excludeBasisGreens?: boolean;
       preferWarmTier?: boolean;
+      alreadySorted?: boolean;
+      precomputedCalendarForecast?: CalendarForecast;
+      precomputedAllMatrixForecast?: MatrixForecast;
     },
   ): HybridAnalysisResult {
     const {
@@ -104,17 +111,19 @@ export class HybridAnalysisService {
       basisRecord,
       excludeBasisGreens = false,
       preferWarmTier = true,
+      alreadySorted = false,
+      precomputedCalendarForecast,
+      precomputedAllMatrixForecast,
     } = params;
 
     if (!records.length) {
       throw new Error('Dữ liệu kỳ quay rỗng.');
     }
 
-    // 1. Identify basis record (latest draw)
-    const sortedRecords = [...records].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-    );
-    const basis = basisRecord ?? sortedRecords.at(-1)!;
+    // 1. Identify basis record (latest draw; sort by timestamp so 13:00 < 21:00)
+    const basis =
+      basisRecord ??
+      (alreadySorted ? records.at(-1)! : [...records].sort(compareTimestamp).at(-1)!);
 
     // Ensure day and month analysis are populated
     let dayAnalysis = dayOfMonthAnalysis;
@@ -128,19 +137,21 @@ export class HybridAnalysisService {
     const effectiveDay = targetDay ?? new Date().getDate();
     const effectiveMonth = targetMonth ?? new Date().getMonth() + 1;
 
-    // 2. Run Calendar Analysis
-    const calendarForecast = this.calendarService.forecastForDayAndMonth(
-      records,
-      dayAnalysis,
-      mAnalysis,
-      effectiveDay,
-      effectiveMonth,
-      targetHour,
-      targetWeek,
-      undefined,
-      undefined,
-      preferWarmTier,
-    );
+    // 2. Run Calendar Analysis (reuse precomputed if provided)
+    const calendarForecast =
+      precomputedCalendarForecast ??
+      this.calendarService.forecastForDayAndMonth(
+        records,
+        dayAnalysis,
+        mAnalysis,
+        effectiveDay,
+        effectiveMonth,
+        targetHour,
+        targetWeek,
+        undefined,
+        undefined,
+        preferWarmTier,
+      );
 
     // 3. Run Transition Matrix Analysis
     // If target day has enough transition data, use day scope; otherwise use full history scope for robust sample
@@ -148,16 +159,20 @@ export class HybridAnalysisService {
       scope: targetDay ? { type: 'day', value: targetDay } : { type: 'all' },
       excludeBasisGreens,
       poolSize: 25,
+      alreadySorted,
     });
 
     // If day-specific matrix has zero or negligible pairs, fallback to full history matrix
     const hasEnoughMatrixData = matrixForecast.rankedNumbers.some((r) => r.score > 0);
     if (!hasEnoughMatrixData && targetDay) {
-      matrixForecast = this.matrixService.forecast(records, basis, {
-        scope: { type: 'all' },
-        excludeBasisGreens,
-        poolSize: 25,
-      });
+      matrixForecast =
+        precomputedAllMatrixForecast ??
+        this.matrixService.forecast(records, basis, {
+          scope: { type: 'all' },
+          excludeBasisGreens,
+          poolSize: 25,
+          alreadySorted,
+        });
     }
 
     // 4. Extract sets & maps from Calendar Forecast
@@ -173,7 +188,7 @@ export class HybridAnalysisService {
     });
 
     // Day data & Sweet spot top 3-6
-    const dayData = dayOfMonthAnalysis?.find((d) => d.day === targetDay);
+    const dayData = dayAnalysis.find((d) => d.day === targetDay);
     const dayTopAll = (dayData?.topMainNumbers ?? []).map((n) => n.number);
     const dayWarm3_6Set = new Set(dayTopAll.slice(2, 6));
     const dayTop1_2Set = new Set(dayTopAll.slice(0, 2));

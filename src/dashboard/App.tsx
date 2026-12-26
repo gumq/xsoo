@@ -1,14 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as echarts from 'echarts';
-import type { Cache, EventRecord, Metadata, SpecialMetric } from '../core/domain';
+import type { Cache, EventRecord, Metadata, PredictionSnapshot, SpecialMetric } from '../core/domain';
 import { CalendarAnalysisService } from '../statistics/calendar-analysis-service';
 import { TransitionMatrixService, type TimeScope } from '../statistics/transition-matrix-service';
 import { HybridAnalysisService, type HybridAnalysisResult } from '../statistics/hybrid-analysis-service';
+import { MetaLearningService } from '../statistics/meta-learning-service';
 import { defaultRules } from '../sync/synchronization-service';
+import MetaAdvisorTab from './MetaAdvisorTab';
 import './dashboard.css';
 
-type Tab = 'analysis' | 'green' | 'history' | 'calendar' | 'matrix' | 'hybrid';
-type Payload = { metadata: Metadata; cache: Cache; sourceStatus?: 'live' | 'fallback'; checkedAt?: string; history?: EventRecord[] };
+type Tab = 'advisor' | 'analysis' | 'green' | 'history' | 'calendar' | 'matrix' | 'hybrid';
+type Payload = {
+  metadata: Metadata;
+  cache: Cache;
+  sourceStatus?: 'live' | 'fallback';
+  checkedAt?: string;
+  history?: EventRecord[];
+  snapshots?: PredictionSnapshot[];
+  automationStatus?: { telegramConfigured: boolean; schedule: string[] };
+};
 type IChingCast = { lines: number[]; hexagram: number; greens: number[]; orange: number; sourceDrawId: string; sourceDate: string };
 
 const numberLabel = (number: number) => String(number).padStart(2, '0');
@@ -165,7 +175,7 @@ const greenChart = (items: { number: number; count: number }[]): echarts.ECharts
 export default function App() {
   const [payload, setPayload] = useState<Payload | null>(null);
   const [dark, setDark] = useState(true);
-  const [tab, setTab] = useState<Tab>('analysis');
+  const [tab, setTab] = useState<Tab>('advisor');
   const [selectedSpecial, setSelectedSpecial] = useState(1);
   const [transitionHour, setTransitionHour] = useState<'all' | '13' | '21'>('all');
   const [checkerInput, setCheckerInput] = useState('');
@@ -194,6 +204,17 @@ export default function App() {
   useEffect(() => {
     fetch('/api/dashboard', { cache: 'no-store' }).then((response) => { if (!response.ok) throw new Error(); return response.json() as Promise<Payload>; }).then(setPayload).catch(() => Promise.all([fetch('/data/cache.json').then((r) => r.json()), fetch('/data/metadata.json').then((r) => r.json()), fetch('/data/history.json').then((r) => r.json())]).then(([cache, metadata, history]) => setPayload({ cache, metadata, history, sourceStatus: 'fallback' })));
   }, []);
+  const metaReportFallback = useMemo(() => {
+    if (!payload) return null;
+    if (payload.cache.statistics.metaLearning) return payload.cache.statistics.metaLearning;
+    const hist = payload.history ?? [];
+    if (!hist.length) return null;
+    try {
+      return new MetaLearningService(defaultRules).analyze(hist);
+    } catch {
+      return null;
+    }
+  }, [payload]);
   if (!payload) return <main><h1>Lottto 5/35</h1><p>Đang tải dữ liệu…</p></main>;
 
   const { metadata, cache } = payload;
@@ -345,7 +366,7 @@ export default function App() {
       }
     }
 
-    return <main>
+    return <main className={dark ? 'dark' : ''}>
     {isStale && (
       <div className="warning">
         <strong>ℹ️ Dữ liệu mới nhất hiện có từ nguồn trực tuyến là kỳ {metadata.latestDraw?.replace('LOTTO535-', '#')} ({latestDate ? new Date(`${latestDate}T00:00:00Z`).toLocaleDateString('vi-VN') : '—'}). Nguồn dữ liệu chưa có thêm kỳ mới.</strong>
@@ -354,6 +375,7 @@ export default function App() {
     <header><div><h1>Lottto 5/35 — Phân tích dữ liệu</h1><p>5 số xanh (01–35) + số đặc biệt cam (01–12). Dữ liệu lịch sử, không phải cam kết dự đoán.</p></div><button onClick={() => setDark(!dark)}>Đổi giao diện</button></header>
     <section className="cards"><article><small>Tổng kỳ quay</small><strong>{metadata.totalDraws}</strong></article><article><small>Kỳ mới nhất</small><strong>{metadata.latestDraw ?? '—'}</strong></article><article><small>Kiểm tra dữ liệu</small><strong className={payload.sourceStatus === 'live' ? 'live-status' : 'fallback-status'}>{payload.sourceStatus === 'live' ? 'Nguồn trực tuyến ✓' : 'Dữ liệu deploy'}</strong><small>{payload.checkedAt ? new Date(payload.checkedAt).toLocaleString('vi-VN') : 'Không thể kiểm tra trực tuyến'}</small></article></section>
     <nav className="tabs">
+      <button className={tab === 'advisor' ? 'active-tab' : ''} onClick={() => setTab('advisor')}>🧠 Tự học & Chốt số</button>
       <button className={tab === 'hybrid' ? 'active-tab' : ''} onClick={() => setTab('hybrid')}>⭐ Dự đoán Hợp nhất (Lịch × Ma trận)</button>
       <button className={tab === 'calendar' ? 'active-tab' : ''} onClick={() => setTab('calendar')}>Phân tích lịch</button>
       <button className={tab === 'matrix' ? 'active-tab' : ''} onClick={() => setTab('matrix')}>Ma trận chuyển tiếp (Bạc nhớ)</button>
@@ -361,6 +383,20 @@ export default function App() {
       <button className={tab === 'green' ? 'active-tab' : ''} onClick={() => setTab('green')}>Số xanh hay ra</button>
       <button className={tab === 'history' ? 'active-tab' : ''} onClick={() => setTab('history')}>Lịch sử 30 ngày</button>
     </nav>
+    {tab === 'advisor' && (
+      metaReportFallback ? (
+        <MetaAdvisorTab
+          report={metaReportFallback}
+          snapshots={payload.snapshots ?? []}
+          automationStatus={payload.automationStatus}
+          onSnapshotsUpdated={(nextSnapshots) =>
+            setPayload((prev) => (prev ? { ...prev, snapshots: nextSnapshots } : prev))
+          }
+        />
+      ) : (
+        <section><p className="muted">Chưa đủ dữ liệu để chạy mô hình tự học 30 ngày.</p></section>
+      )
+    )}
     {tab === 'green' && <><section><h2>Top 15 số xanh xuất hiện nhiều nhất</h2><Chart options={greenChart(green.slice(0, 15))} /></section><section><h2>Bảng tần suất số xanh 01–35</h2><div className="table-wrap"><table><thead><tr><th>Hạng</th><th>Số xanh</th><th>Xuất hiện</th><th>Khoảng cách hiện tại</th><th>Chu kỳ TB</th></tr></thead><tbody>{green.map((item, index) => <tr key={item.number}><td>{index + 1}</td><td><span className="ball">{numberLabel(item.number)}</span></td><td>{item.count}</td><td>{item.gap} kỳ</td><td>{item.averageGap.toFixed(1)} kỳ</td></tr>)}</tbody></table></div></section></>}
     {tab === 'history' && <section><h2>Lịch sử kết quả 30 ngày gần nhất</h2><p className="muted">Từ {formatDateVN(startDateStr)} đến {formatDateVN(endDateStr)} (30 ngày gần nhất tính từ ngày hiện tại {formatDateVN(todayDateStr)} về trước), gồm {recentHistory.length} kỳ quay đã ghi nhận.</p><div className="table-wrap"><table><thead><tr><th>Kỳ</th><th>Ngày giờ</th><th>5 số xanh</th><th>ĐB</th></tr></thead><tbody>{recentHistory.map((item) => <tr key={item.drawId}><td>{item.drawId.replace('LOTTO535-', '#')}</td><td>{drawDateTime(item)}</td><td><span className="draw-balls">{item.mainNumbers.map((number) => <span className="ball" key={number}>{numberLabel(number)}</span>)}</span></td><td><span className="ball special">{numberLabel(item.specialNumber)}</span></td></tr>)}</tbody></table></div></section>}
     {tab === 'analysis' && <>

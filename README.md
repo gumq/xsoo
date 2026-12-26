@@ -48,7 +48,42 @@ Adjust `defaultRules` in `src/sync/synchronization-service.ts` to match the targ
 
 ## Netlify deployment
 
-Netlify uses `netlify.toml` to build `dist` and deploy the `netlify/functions/dashboard.ts` serverless function. The dashboard requests `/api/dashboard` on every load. The function checks the latest public Lottto 5/35 source, merges the returned draws with the deployed history, rebuilds the statistics in memory, and returns `Cache-Control: no-store`; it falls back safely to the deployed history if the external source is unavailable.
+Netlify uses `netlify.toml` to build `dist` and deploy the serverless functions under `netlify/functions/`:
+
+- `/api/dashboard` (`netlify/functions/dashboard.ts`) merges `data/history.json` + Netlify Blobs persisted draws + the live Lottto 5/35 source, runs `StatisticsService` (including the 30-day `MetaLearningService`), auto-grades pending snapshots, and returns `Cache-Control: no-store`.
+- `/api/automation` (`netlify/functions/automation.mts`) returns saved snapshots (`GET`) and supports manual `predict` / `check` / `test-telegram` triggers (`POST`, optionally protected with `AUTOMATION_SECRET` via the `x-automation-secret` header).
+
+## Meta-Learning Advisor & Daily Telegram Automation (giờ Việt Nam UTC+7)
+
+Tab mặc định **“🧠 Tự học & Chốt số”** tự động chạy walk-forward 30 ngày gần nhất (không nhìn trộm tương lai) cho toàn bộ 6 thuật toán rời rạc:
+
+1. Hợp nhất Lịch × Ma trận (`hybrid`)
+2. Phân tích Lịch (`calendar`)
+3. Ma trận Bạc nhớ (`matrix`)
+4. Số xanh Ensemble (`green-ensemble`)
+5. Mẫu nóng 30 ngày (`recent-pattern`)
+6. ĐB Chuyển tiếp & Quá hạn (`special-transition`)
+
+Hệ thống tự điều chỉnh trọng số thích nghi (Hedge có suy giảm 14 kỳ + chống học vẹt về mốc cân bằng), tối ưu cân bằng giữa 5 số xanh (45%), số ĐB cam (30%) và 3 vé phủ (25%), đồng thời sinh **Sổ tay Lưu ý** tự động cho kỳ sắp tới.
+
+### Lịch chạy tự động (Netlify Scheduled Functions)
+
+| Giờ VN | Cron UTC | Function | Nhiệm vụ |
+| --- | --- | --- | --- |
+| 08:00 | `0 1 * * *` | `scheduled-predict-13h.mts` | Dự đoán kỳ **13h00**, lưu Snapshot vào Netlify Blobs, gửi Telegram |
+| 13:10 | `10 6 * * *` | `scheduled-check-13h.mts` | Lấy kết quả kỳ **13h00**, đối chiếu đúng/sai từng số & từng tab, gửi Telegram |
+| 17:00 | `0 10 * * *` | `scheduled-predict-21h.mts` | Dự đoán kỳ **21h00** (có thêm dữ liệu kỳ 13h), lưu Snapshot, gửi Telegram |
+| 21:11 | `11 14 * * *` | `scheduled-check-21h.mts` | Lấy kết quả kỳ **21h00**, đối chiếu đúng/sai từng số & từng tab, gửi Telegram |
+
+### Cài đặt Telegram Bot trên Netlify
+
+1. Mở Telegram → nhắn `@BotFather` → gõ `/newbot` để tạo bot và lấy `TELEGRAM_BOT_TOKEN`.
+2. Nhắn 1 tin bất kỳ cho bot vừa tạo, sau đó mở `https://api.telegram.org/bot<TOKEN>/getUpdates` để lấy `chat.id` → đó là `TELEGRAM_CHAT_ID`.
+3. Vào **Netlify Site Settings → Environment variables** (chọn scope **Functions**):
+   - `TELEGRAM_BOT_TOKEN` = token từ BotFather
+   - `TELEGRAM_CHAT_ID` = ID chat/group nhận thông báo
+   - *(Tùy chọn)* `AUTOMATION_SECRET` = mã bí mật nếu muốn khóa nút bấm gọi `POST /api/automation`
+4. Redeploy site trên Netlify để biến môi trường và 4 Scheduled Functions được kích hoạt.
 
 ## Backtesting
 

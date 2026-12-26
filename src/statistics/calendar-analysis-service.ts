@@ -12,6 +12,20 @@ export class CalendarAnalysisService {
     return { dayOfMonthAnalysis, monthAnalysis, calendarForecast };
   }
 
+  /** Fast single-slot analysis computing only the requested day-of-month and month. */
+  public analyzeDayAndMonth(
+    records: readonly EventRecord[],
+    day: number,
+    month: number,
+  ): { dayData: DayOfMonthAnalysis; monthData: MonthAnalysis } {
+    const dayRecords = records.filter((r) => parseInt(r.date.slice(8, 10), 10) === day);
+    const monthRecords = records.filter((r) => parseInt(r.date.slice(5, 7), 10) === month);
+    return {
+      dayData: this.analyzeDayGroup(day, dayRecords),
+      monthData: this.analyzeMonthGroup(month, monthRecords),
+    };
+  }
+
   /** Analyze statistics for a specific draw hour (13 or 21) given a subset of records. */
   public analyzeHourGroup(hour: 13 | 21, records: readonly EventRecord[]): HourAnalysis {
     const totalDraws = records.length;
@@ -454,27 +468,45 @@ export class CalendarAnalysisService {
     excludeNumbers: readonly number[] = [],
     nextDrawInfo?: CalendarForecast['nextDrawInfo'],
     preferWarmTier: boolean = true,
+    skipTop10: boolean = false,
   ): CalendarForecast {
-    const dayData = dayAnalysis[day - 1];
-    const monthData = monthAnalysis[month - 1];
+    const dayData = dayAnalysis.find((d) => d.day === day) ?? dayAnalysis[day - 1];
+    const monthData = monthAnalysis.find((m) => m.month === month) ?? monthAnalysis[month - 1];
     const reasoning: string[] = [];
 
     const dayHasData = (dayData?.totalDraws ?? 0) > 0;
     const monthHasData = (monthData?.totalDraws ?? 0) > 0;
 
-    // Compute per-hour analysis for draws on this specific day-of-month
-    const dayRecords = records.filter((r) => new Date(r.date).getUTCDate() === day);
-    const records13 = dayRecords.filter((r) => this.recordHour(r) === 13);
-    const records21 = dayRecords.filter((r) => this.recordHour(r) === 21);
+    // Single-pass extraction for day-of-month, hour splits, and week buckets (avoids Date allocations)
+    const dayRecords: EventRecord[] = [];
+    const records13: EventRecord[] = [];
+    const records21: EventRecord[] = [];
+    const weekBuckets: Record<1 | 2 | 3 | 4 | 5, EventRecord[]> = {
+      1: [],
+      2: [],
+      3: [],
+      4: [],
+      5: [],
+    };
+    for (const r of records) {
+      const rDay = parseInt(r.date.slice(8, 10), 10);
+      if (rDay === day) {
+        dayRecords.push(r);
+        if (this.recordHour(r) === 13) records13.push(r);
+        else records21.push(r);
+      }
+      const w = CalendarAnalysisService.getWeekOfMonth(rDay);
+      weekBuckets[w].push(r);
+    }
     const h13 = this.analyzeHourGroup(13, records13);
     const h21 = this.analyzeHourGroup(21, records21);
     const hourAnalysis = { h13, h21 };
 
-    // Compute per-week analysis for the entire month records
-    const weekAnalysis = ([1, 2, 3, 4, 5] as const).map((w) => {
-      const wRecords = records.filter((r) => CalendarAnalysisService.getWeekOfMonth(new Date(r.date).getUTCDate()) === w);
-      return this.analyzeWeekGroup(w, wRecords);
-    });
+    // When skipTop10=true and a specific week is requested, only compute that active week.
+    const weekAnalysis =
+      skipTop10 && week !== undefined
+        ? [this.analyzeWeekGroup(week, weekBuckets[week])]
+        : ([1, 2, 3, 4, 5] as const).map((w) => this.analyzeWeekGroup(w, weekBuckets[w]));
 
     if (!dayHasData && !records.length) {
       return {
@@ -958,15 +990,17 @@ export class CalendarAnalysisService {
       );
     }
 
-    const top10Tickets = this.buildTop10Tickets({
-      records, dayData, monthData, activeWeekData, activeHourData,
-      globalCounts, pairCounts, maxGlobal, maxPair,
-      tabooSet, tabooSpecialSet,
-      dayFreq, monthFreq, maxDayRate, maxMonthRate,
-      combinedOddBias, under30Ratio,
-      dayHasData, monthHasData, preferWarmTier,
-      localCounts, maxLocal, localHotSet, debtCycleSet,
-    });
+    const top10Tickets = skipTop10
+      ? []
+      : this.buildTop10Tickets({
+          records, dayData, monthData, activeWeekData, activeHourData,
+          globalCounts, pairCounts, maxGlobal, maxPair,
+          tabooSet, tabooSpecialSet,
+          dayFreq, monthFreq, maxDayRate, maxMonthRate,
+          combinedOddBias, under30Ratio,
+          dayHasData, monthHasData, preferWarmTier,
+          localCounts, maxLocal, localHotSet, debtCycleSet,
+        });
 
     return {
       basedOnDay: day,
