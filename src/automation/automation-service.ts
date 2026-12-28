@@ -80,6 +80,12 @@ export function evaluateSnapshotAgainstDraw(
   });
   const coverageTotalGreenHits = [...unionSet].filter((n) => actualSet.has(n)).length;
 
+  const shortlist12Matched = (snapshot.shortlist12Greens ?? []).filter((n) => actualSet.has(n));
+  const shortlist12Hits = snapshot.shortlist12Greens ? shortlist12Matched.length : undefined;
+  const top3OrangeHit = snapshot.top3Oranges
+    ? snapshot.top3Oranges.includes(actual.specialNumber)
+    : coverageOrangeHit;
+
   const modelResults = snapshot.modelPicks.map((pick) => {
     const matched = pick.greens.filter((n) => actualSet.has(n));
     return {
@@ -112,6 +118,9 @@ export function evaluateSnapshotAgainstDraw(
     orangeHit,
     coverageTotalGreenHits,
     coverageOrangeHit,
+    shortlist12Matched,
+    shortlist12Hits,
+    top3OrangeHit,
     ticketResults,
     modelResults,
     summaryNote,
@@ -140,6 +149,8 @@ function buildSnapshotFromReport(
       greens: report.primaryPick.greens,
       orange: report.primaryPick.orange,
     },
+    shortlist12Greens: report.shortlist12Greens,
+    top3Oranges: report.top3Oranges,
     coverageTickets: report.coverageTickets.map((ticket) => ({
       greens: ticket.greens,
       orange: ticket.orange,
@@ -168,10 +179,25 @@ export async function mergeHistoryWithLive(
   const source = deps.source ?? new Lotto535Source();
 
   const persisted = await store.loadPersistedDraws();
+  const existingCombined = mergeAndSortRecords(deployedHistory, persisted);
+  const latestExisting = existingCombined.at(-1);
+  let daysToFetch = 2;
+  if (latestExisting) {
+    const vnToday = getVnDateParts(now).date;
+    const gapDays = Math.round(
+      (new Date(`${vnToday}T00:00:00Z`).getTime() -
+        new Date(`${latestExisting.date}T00:00:00Z`).getTime()) /
+        86_400_000,
+    );
+    if (gapDays > 2) {
+      daysToFetch = Math.min(8, gapDays + 1);
+    }
+  }
+
   let live: EventRecord[] = [];
   let sourceStatus: 'live' | 'fallback';
   try {
-    live = await source.fetchRecent(now, 2);
+    live = await source.fetchRecent(now, daysToFetch);
     sourceStatus = 'live';
   } catch {
     sourceStatus = 'fallback';

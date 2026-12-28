@@ -89,13 +89,16 @@ export function formatPredictionTelegramMessage(
     )
     .join('\n');
 
-  const topModels = report.modelPerformances
-    .slice(0, 3)
-    .map(
-      (model, index) =>
-        `  ${index + 1}. ${escapeHtml(model.label)} — <b>${(model.weight * 100).toFixed(1)}%</b> (TB ${model.averageGreenHits.toFixed(2)} xanh)`,
-    )
-    .join('\n');
+  const greenLeader = [...report.modelPerformances].sort(
+    (a, b) => b.greenWeight - a.greenWeight,
+  )[0];
+  const orangeLeader = [...report.modelPerformances].sort(
+    (a, b) => b.orangeWeight - a.orangeWeight,
+  )[0];
+
+  const pool12 = snapshot.shortlist12Greens ?? report.shortlist12Greens ?? [];
+  const top3Oranges = snapshot.top3Oranges ?? report.top3Oranges ?? [];
+  const coreAnchors = report.coreAnchors ?? [];
 
   const noteLines = report.playbookNotes
     .slice(0, 3)
@@ -108,21 +111,34 @@ export function formatPredictionTelegramMessage(
     `🔎 Kỳ cơ sở: ${basisLabel} → ${basisBalls}`,
     `📡 Độ rõ tín hiệu 30 ngày: ${signalLabel(snapshot.signalQuality)}`,
     '',
+    `🎯 <b>DÀN RÚT GỌN 12 XANH + TOP 3 ĐB:</b>`,
+    `  🟢 12 xanh: <b>${fmtBalls(pool12)}</b>`,
+    coreAnchors.length ? `  🔑 Trục lõi: <b>${fmtBalls(coreAnchors)}</b>` : '',
+    `  🟠 Top 3 ĐB: <b>${fmtBalls(top3Oranges)}</b>`,
+    `  <i>(30 ngày qua: Dàn 12 đạt ≥3 xanh ${(report.metaSummary.pool12AtLeast3Rate * 100).toFixed(1)}% · Top 3 ĐB ${(report.metaSummary.top3OrangeHitRate * 100).toFixed(1)}%)</i>`,
+    '',
     `⭐ <b>BỘ CHỐT CHÍNH (Meta-Ensemble):</b>`,
     `  🟢 Xanh: <b>${fmtBalls(snapshot.primaryPick.greens)}</b>`,
     `  🟠 ĐB: <b>${pad2(snapshot.primaryPick.orange)}</b>`,
     '',
-    `🎟 <b>3 VÉ PHỦ TỐI ƯU (15 số xanh không trùng):</b>`,
+    `🎟 <b>3 VÉ XOAY TRỤC (Core-Wheel tối ưu 3 xanh + 1 cam):</b>`,
     ticketsLines,
     '',
-    `📊 <b>Top 3 thuật toán mạnh nhất 30 ngày:</b>`,
-    topModels,
+    `📊 <b>Chuyên gia dẫn đầu 30 ngày (${report.modelPerformances.length} thuật toán):</b>`,
+    greenLeader
+      ? `  • Số xanh: ${escapeHtml(greenLeader.label)} — <b>${(greenLeader.greenWeight * 100).toFixed(1)}%</b> (TB ${greenLeader.averageGreenHits.toFixed(2)} xanh)`
+      : '',
+    orangeLeader
+      ? `  • ĐB cam: ${escapeHtml(orangeLeader.label)} — <b>${(orangeLeader.orangeWeight * 100).toFixed(1)}%</b> (${(orangeLeader.orangeHitRate * 100).toFixed(1)}% ĐB)`
+      : '',
     '',
     `📝 <b>Lưu ý kỳ này:</b>`,
     noteLines,
     '',
     `<i>⏰ Hệ thống sẽ tự đối chiếu kết quả lúc ${snapshot.targetHour === 13 ? '13h10' : '21h11'}. Dữ liệu thống kê mang tính tham khảo.</i>`,
-  ].join('\n');
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
 }
 
 export function formatComparisonTelegramMessage(
@@ -165,12 +181,17 @@ export function formatComparisonTelegramMessage(
   const matchedLabel = ev.matchedGreens.length ? fmtBalls(ev.matchedGreens) : 'Không trúng';
   const missedLabel = ev.missedGreens.length ? fmtBalls(ev.missedGreens) : 'Không sai';
 
+  const pool12Hits = ev.shortlist12Hits ?? ev.coverageTotalGreenHits;
+  const pool12MatchedText = ev.shortlist12Matched?.length ? fmtBalls(ev.shortlist12Matched) : '—';
+  const pool12Flag = pool12Hits >= 3 ? ' 🔥 ĐẠT MỤC TIÊU ≥3 XANH' : '';
+  const top3OrangeHit = ev.top3OrangeHit ?? ev.coverageOrangeHit;
+
   const learningLine = updatedReport
     ? [
         '',
         `🧠 <b>Cập nhật tự học 30 ngày (${updatedReport.evaluatedDraws} kỳ):</b>`,
-        `  • Dẫn đầu: <b>${escapeHtml(updatedReport.modelPerformances[0]?.label ?? '—')}</b> (${((updatedReport.modelPerformances[0]?.weight ?? 0) * 100).toFixed(1)}%)`,
-        `  • TB Meta-Ensemble: <b>${updatedReport.metaSummary.averageGreenHits.toFixed(2)}</b> xanh/kỳ (mốc ${updatedReport.metaSummary.baselineGreenHits.toFixed(2)}) · ĐB ${(updatedReport.metaSummary.orangeHitRate * 100).toFixed(1)}%`,
+        `  • Dàn 12 xanh TB: <b>${updatedReport.metaSummary.pool12AvgHits.toFixed(2)}</b>/5 (≥3 xanh: ${(updatedReport.metaSummary.pool12AtLeast3Rate * 100).toFixed(1)}% vs mốc ${(updatedReport.metaSummary.pool12BaselineAtLeast3Rate * 100).toFixed(1)}%)`,
+        `  • Top 3 ĐB: <b>${(updatedReport.metaSummary.top3OrangeHitRate * 100).toFixed(1)}%</b> (mốc 25.0%) · TB vé chính: <b>${updatedReport.metaSummary.averageGreenHits.toFixed(2)}</b> xanh/kỳ`,
       ].join('\n')
     : '';
 
@@ -179,12 +200,15 @@ export function formatComparisonTelegramMessage(
     `📅 Ngày: <b>${dateLabel}</b> · Kỳ thực tế: <b>${drawLabel}</b>`,
     `🏁 <b>Thực tế:</b> <b>${fmtBalls(ev.actualGreens)}</b> | ĐB <b>${pad2(ev.actualOrange)}</b>`,
     '',
+    `🎯 <b>Dàn 12 xanh:</b> trúng <b>${pool12Hits}/5</b> (${pool12MatchedText})${pool12Flag}`,
+    `🟠 <b>Top 3 ĐB:</b> ${top3OrangeHit ? '<b>✅ ĐÚNG</b>' : '❌ Trượt'}`,
+    '',
     `⭐ <b>Bộ chốt chính (${lockLabel}):</b> ${fmtBalls(snapshot.primaryPick.greens)} | ĐB ${pad2(snapshot.primaryPick.orange)}`,
     `  ✅ Trúng: <b>${ev.greenHits}/5</b> xanh (${matchedLabel})`,
     `  ❌ Trượt: ${missedLabel}`,
     `  🟠 ĐB cam: ${ev.orangeHit ? '<b>✅ ĐÚNG</b>' : '❌ Chưa trúng'}`,
     '',
-    `🎟 <b>3 vé phủ:</b> tổng trúng <b>${ev.coverageTotalGreenHits}/5</b> xanh · ĐB ${ev.coverageOrangeHit ? '✅ Có vé trúng' : '❌ Trượt'}`,
+    `🎟 <b>3 vé Xoay Trục (Core-Wheel):</b> tổng phủ <b>${ev.coverageTotalGreenHits}/5</b> xanh · ĐB ${ev.coverageOrangeHit ? '✅ Có vé trúng' : '❌ Trượt'}`,
     ticketLines,
     '',
     `🔎 <b>Kết quả từng tab riêng lẻ kỳ này:</b>`,

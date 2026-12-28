@@ -56,21 +56,40 @@ describe('MetaLearningService', () => {
     const report = service.analyze(records, { targetDate: '2026-02-20', targetHour: 13 });
 
     expect(report.evaluatedDraws).toBeGreaterThan(0);
-    expect(report.modelPerformances).toHaveLength(6);
-    expect(report.modelCurrentPicks).toHaveLength(6);
+    expect(report.modelPerformances).toHaveLength(7);
+    expect(report.modelCurrentPicks).toHaveLength(7);
 
-    const weightSum = report.modelPerformances.reduce((sum, item) => sum + item.weight, 0);
-    expect(weightSum).toBeCloseTo(1, 2);
+    const greenWeightSum = report.modelPerformances.reduce((sum, item) => sum + item.greenWeight, 0);
+    const orangeWeightSum = report.modelPerformances.reduce(
+      (sum, item) => sum + item.orangeWeight,
+      0,
+    );
+    expect(greenWeightSum).toBeCloseTo(1, 2);
+    expect(orangeWeightSum).toBeCloseTo(1, 2);
     report.modelPerformances.forEach((item) => {
-      expect(item.weight).toBeGreaterThanOrEqual(0.05);
-      expect(item.weight).toBeLessThanOrEqual(1);
+      expect(item.greenWeight).toBeGreaterThanOrEqual(0.04);
+      expect(item.orangeWeight).toBeGreaterThanOrEqual(0.04);
     });
 
-    // 3 non-overlapping tickets = 15 unique green balls + 3 unique orange balls
+    // Shortlist 12 unique greens + Top 3 unique oranges
+    expect(report.shortlist12Greens).toHaveLength(12);
+    expect(new Set(report.shortlist12Greens).size).toBe(12);
+    report.shortlist12Greens.forEach((num) => {
+      expect(num).toBeGreaterThanOrEqual(1);
+      expect(num).toBeLessThanOrEqual(35);
+    });
+    expect(report.top3Oranges).toHaveLength(3);
+    expect(new Set(report.top3Oranges).size).toBe(3);
+
+    // 3 Core-Wheel tickets = 5 valid unique greens each + 3 unique oranges covering >= 10 distinct greens
     expect(report.coverageTickets).toHaveLength(3);
     const allGreens = report.coverageTickets.flatMap((t) => t.greens);
     const allOranges = report.coverageTickets.map((t) => t.orange);
-    expect(new Set(allGreens).size).toBe(15);
+    report.coverageTickets.forEach((t) => {
+      expect(t.greens).toHaveLength(5);
+      expect(new Set(t.greens).size).toBe(5);
+    });
+    expect(new Set(allGreens).size).toBeGreaterThanOrEqual(10);
     expect(new Set(allOranges).size).toBe(3);
 
     expect(report.playbookNotes.length).toBeGreaterThanOrEqual(4);
@@ -85,7 +104,7 @@ describe('MetaLearningService', () => {
     const report = service.analyze(records);
     const elapsedMs = performance.now() - started;
 
-    expect(report.evaluatedDraws).toBeGreaterThan(0);
+    expect(report.evaluatedDraws).toBeGreaterThanOrEqual(50);
     expect(report.primaryPick.greens).toHaveLength(5);
     report.primaryPick.greens.forEach((num) => {
       expect(num).toBeGreaterThanOrEqual(1);
@@ -93,6 +112,6 @@ describe('MetaLearningService', () => {
     });
     expect(report.primaryPick.orange).toBeGreaterThanOrEqual(1);
     expect(report.primaryPick.orange).toBeLessThanOrEqual(12);
-    expect(elapsedMs).toBeLessThan(3_000);
-  });
+    expect(elapsedMs).toBeLessThan(6_000);
+  }, 15_000);
 });

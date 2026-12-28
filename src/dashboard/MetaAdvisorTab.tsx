@@ -194,13 +194,13 @@ export default function MetaAdvisorTab({
                 return (
                   <div className="ball-with-meta" key={num}>
                     <span className="ball">{pad2(num)}</span>
-                    <small>{count}/6 tab</small>
+                    <small>{count}/{report.modelPerformances.length} tab</small>
                   </div>
                 );
               })}
               <div className="ball-with-meta">
                 <span className="ball special">{pad2(report.primaryPick.orange)}</span>
-                <small>ĐB · {report.primaryPick.orangeConsensusCount}/6</small>
+                <small>ĐB · {report.primaryPick.orangeConsensusCount}/{report.modelPerformances.length}</small>
               </div>
             </div>
           </div>
@@ -211,21 +211,51 @@ export default function MetaAdvisorTab({
               <small className="muted">mốc {report.metaSummary.baselineGreenHits.toFixed(2)}</small>
             </div>
             <div>
-              <small>Đúng ĐB 30 ngày</small>
-              <strong>{(report.metaSummary.orangeHitRate * 100).toFixed(1)}%</strong>
+              <small>Dàn 12 đạt ≥3 xanh</small>
+              <strong>{(report.metaSummary.pool12AtLeast3Rate * 100).toFixed(1)}%</strong>
               <small className="muted">
-                mốc {(report.metaSummary.baselineOrangeHitRate * 100).toFixed(1)}%
+                mốc {(report.metaSummary.pool12BaselineAtLeast3Rate * 100).toFixed(1)}%
               </small>
             </div>
             <div>
-              <small>3 vé phủ (TB xanh)</small>
-              <strong>{report.metaSummary.coverageUnionAvgGreens.toFixed(2)} / 5</strong>
-              <small className="muted">
-                ĐB {(report.metaSummary.coverageOrangeAnyHitRate * 100).toFixed(1)}%
-              </small>
+              <small>Top 3 ĐB trúng</small>
+              <strong>{(report.metaSummary.top3OrangeHitRate * 100).toFixed(1)}%</strong>
+              <small className="muted">mốc 25.0%</small>
             </div>
           </div>
         </div>
+
+        <article className="recommendation" style={{ marginTop: '1rem' }}>
+          <small>
+            <b>🎯 Dàn Rút Gọn 12 Xanh + Top 3 ĐB (Tối ưu mục tiêu 3 xanh + 1 cam)</b> · Xác suất
+            ngẫu nhiên 1 vé lẻ trúng đúng 3 xanh + 1 cam ≈ 0.115% (1/870)
+          </small>
+          <div className="recommendation-balls" style={{ marginTop: '0.6rem', alignItems: 'center' }}>
+            {report.shortlist12Greens.map((num) => {
+              const isCore = report.coreAnchors.includes(num);
+              return (
+                <div className="ball-with-meta" key={`p12-${num}`}>
+                  <span className={`ball ${isCore ? 'ball-matched' : ''}`}>{pad2(num)}</span>
+                  <small>{isCore ? 'Trục lõi' : 'Top 12'}</small>
+                </div>
+              );
+            })}
+            <span className="muted" style={{ margin: '0 0.35rem' }}>|</span>
+            {report.top3Oranges.map((num) => (
+              <div className="ball-with-meta" key={`o3-${num}`}>
+                <span className="ball special">{pad2(num)}</span>
+                <small>Top 3 ĐB</small>
+              </div>
+            ))}
+          </div>
+          <p className="muted" style={{ fontSize: '0.84rem', marginBottom: 0 }}>
+            30 ngày qua: TB dàn 12 xanh bắt được{' '}
+            <b>{report.metaSummary.pool12AvgHits.toFixed(2)}/5</b> (mốc{' '}
+            {report.metaSummary.pool12BaselineAvgHits.toFixed(2)}) · Đồng thời ≥3 xanh (dàn 12) +
+            Top 3 ĐB: <b>{(report.metaSummary.pool12AndTop3OrangeJointRate * 100).toFixed(1)}%</b>{' '}
+            (mốc 5.6%).
+          </p>
+        </article>
 
         <div className="recommendation-grid" style={{ marginTop: '1rem' }}>
           {report.coverageTickets.map((ticket) => (
@@ -286,12 +316,16 @@ export default function MetaAdvisorTab({
         </div>
       </section>
 
-      {/* 3. Phong độ & Trọng số Tự học của 6 Tab */}
+      {/* 3. Phong độ & Trọng số Tự học của 7 Tab */}
       <section>
-        <h2>📊 Phong độ & Trọng số Tự học của 6 Tab rời rạc (30 ngày gần nhất)</h2>
+        <h2>
+          📊 Phong độ & Trọng số Tách riêng (Xanh vs ĐB) của {report.modelPerformances.length}{' '}
+          Thuật toán (30 ngày)
+        </h2>
         <p className="muted">
-          Chạy walk-forward nhân quả (chỉ dùng dữ liệu trước mỗi kỳ quay). Trọng số tối ưu cân bằng
-          cả 5 số xanh (45%), số ĐB cam (30%) và bộ 3 vé phủ (25%), tự suy giảm chu kỳ 14 kỳ.
+          Chạy walk-forward nhân quả (chỉ dùng dữ liệu trước mỗi kỳ quay). Trọng số{' '}
+          <b>Số Xanh</b> và <b>ĐB Cam</b> được học độc lập (suy giảm chu kỳ 12 kỳ) kèm cơ chế chống
+          lì số đã trượt ≥2 kỳ liên tiếp.
         </p>
         <MiniChart options={perfChartOptions} />
         <div className="table-wrap">
@@ -299,11 +333,12 @@ export default function MetaAdvisorTab({
             <thead>
               <tr>
                 <th>Thuật toán / Tab</th>
-                <th>Trọng số</th>
+                <th>Trọng số Xanh</th>
+                <th>Trọng số ĐB</th>
                 <th>TB xanh / kỳ</th>
                 <th>≥1 / ≥3 xanh</th>
                 <th>Đúng ĐB</th>
-                <th>3 vé phủ (Xanh / ĐB / Kép)</th>
+                <th>3 vé (Xanh / ĐB / Kép)</th>
                 <th>13h vs 21h</th>
                 <th>Xu hướng</th>
               </tr>
@@ -318,17 +353,16 @@ export default function MetaAdvisorTab({
                       <b>{model.label}</b>
                     </td>
                     <td>
-                      <b>{(model.weight * 100).toFixed(1)}%</b>
-                      <br />
-                      <small className="muted">
-                        khung {pad2(report.targetSlot.hour)}h: {(model.hourWeight * 100).toFixed(0)}%
-                      </small>
+                      <b>{(model.greenWeight * 100).toFixed(1)}%</b>
+                    </td>
+                    <td>
+                      <b>{(model.orangeWeight * 100).toFixed(1)}%</b>
                     </td>
                     <td>
                       {model.averageGreenHits.toFixed(2)}{' '}
                       <small className="muted">
-                        ({model.liftOverBaseline >= 0 ? '+' : ''}
-                        {(model.liftOverBaseline * 100).toFixed(1)}đ)
+                        ({model.greenLiftOverBaseline >= 0 ? '+' : ''}
+                        {(model.greenLiftOverBaseline * 100).toFixed(1)}đ)
                       </small>
                     </td>
                     <td>
@@ -357,7 +391,9 @@ export default function MetaAdvisorTab({
           </table>
         </div>
 
-        <h3 style={{ marginTop: '1.25rem' }}>So sánh bộ số hiện tại của cả 6 tab ở 1 chỗ</h3>
+        <h3 style={{ marginTop: '1.25rem' }}>
+          So sánh bộ số hiện tại của cả {report.modelCurrentPicks.length} thuật toán ở 1 chỗ
+        </h3>
         <div className="recommendation-grid">
           {report.modelCurrentPicks.map((pick) => {
             const perf = report.modelPerformances.find((m) => m.id === pick.id);
@@ -419,7 +455,9 @@ export default function MetaAdvisorTab({
                       </div>
                     </td>
                     <td>
-                      <b>{item.consensusCount}/6 tab</b>
+                      <b>
+                        {item.consensusCount}/{report.modelPerformances.length} tab
+                      </b>
                     </td>
                     <td>
                       <small className="muted">
@@ -453,7 +491,9 @@ export default function MetaAdvisorTab({
                     </td>
                     <td>{item.score.toFixed(2)}</td>
                     <td>
-                      <b>{item.consensusCount}/6 tab</b>
+                      <b>
+                        {item.consensusCount}/{report.modelPerformances.length} tab
+                      </b>
                     </td>
                     <td>
                       <small className="muted">
@@ -542,7 +582,7 @@ export default function MetaAdvisorTab({
                   <th>Thực tế</th>
                   <th>Trúng xanh</th>
                   <th>ĐB</th>
-                  <th>3 vé phủ</th>
+                  <th>Dàn 12 xanh / Top 3 ĐB</th>
                   <th>Trạng thái</th>
                 </tr>
               </thead>
@@ -600,8 +640,8 @@ export default function MetaAdvisorTab({
                       <td>
                         {ev ? (
                           <small>
-                            {ev.coverageTotalGreenHits}/5 xanh · ĐB{' '}
-                            {ev.coverageOrangeHit ? '✅' : '—'}
+                            {ev.shortlist12Hits ?? ev.coverageTotalGreenHits}/5 xanh · Top3 ĐB{' '}
+                            {(ev.top3OrangeHit ?? ev.coverageOrangeHit) ? '✅' : '—'}
                           </small>
                         ) : (
                           '—'
@@ -641,7 +681,7 @@ export default function MetaAdvisorTab({
                 <th>Thực tế</th>
                 <th>Xanh trúng</th>
                 <th>ĐB</th>
-                <th>3 vé phủ</th>
+                <th>Dàn 12 / Top 3 ĐB</th>
                 <th>Tab tốt nhất kỳ đó</th>
               </tr>
             </thead>
@@ -689,7 +729,8 @@ export default function MetaAdvisorTab({
                     <td>{ev.orangeHit ? '✅' : '—'}</td>
                     <td>
                       <small>
-                        {ev.coverageGreenHits}/5 · ĐB {ev.coverageOrangeHit ? '✅' : '—'}
+                        {ev.shortlist12Hits}/5{ev.shortlist12Hits >= 3 ? ' 🔥' : ''} · Top3 ĐB{' '}
+                        {ev.top3OrangeHit ? '✅' : '—'}
                       </small>
                     </td>
                     <td>

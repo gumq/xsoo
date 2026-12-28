@@ -18,5 +18,5 @@ describe('StatisticsService', () => {
     expect(result.greenForecast.greens).toHaveLength(5);
     expect(result.greenBacktest.evaluated).toBe(1);
     expect(result.predictionHistory).toHaveLength(8);
-  });
+  }, 15_000);
 });

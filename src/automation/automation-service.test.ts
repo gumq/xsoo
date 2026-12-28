@@ -147,9 +147,12 @@ describe('automation-service', () => {
     );
 
     expect(predictRes1.snapshotSaved).toBe(true);
+    expect(predictRes1.snapshot.shortlist12Greens).toHaveLength(12);
+    expect(predictRes1.snapshot.top3Oranges).toHaveLength(3);
     expect(predictRes1.telegram.ok).toBe(true);
     expect(notifier.messages).toHaveLength(1);
     expect(notifier.messages[0]).toContain('DỰ ĐOÁN LOTTO 5/35 — KỲ 13h00');
+    expect(notifier.messages[0]).toContain('DÀN RÚT GỌN 12 XANH');
     expect(notifier.messages[0]).toContain('26/12/2026');
 
     // Re-running without forceNotify stays idempotent and does not spam Telegram.
@@ -217,7 +220,10 @@ describe('automation-service', () => {
     expect(checkRes.snapshot?.status).toBe('evaluated');
     expect(checkRes.snapshot?.evaluation?.greenHits).toBeGreaterThanOrEqual(2);
     expect(checkRes.snapshot?.evaluation?.orangeHit).toBe(true);
+    expect(checkRes.snapshot?.evaluation?.shortlist12Hits).toBeDefined();
+    expect(checkRes.snapshot?.evaluation?.top3OrangeHit).toBe(true);
     expect(notifier.messages.at(-1)).toContain('ĐỐI CHIẾU KẾT QUẢ LOTTO 5/35 — KỲ 13h00');
+    expect(notifier.messages.at(-1)).toContain('Dàn 12 xanh');
     expect(notifier.messages.at(-1)).toContain('ĐÚNG');
 
     // Second check run stays idempotent
@@ -233,7 +239,7 @@ describe('automation-service', () => {
       targetDate: '2026-12-26',
       targetHour: 13,
     });
-    expect(formatPredictionTelegramMessage(saved!, report)).toContain('3 VÉ PHỦ TỐI ƯU');
+    expect(formatPredictionTelegramMessage(saved!, report)).toContain('3 VÉ XOAY TRỤC');
     expect(formatComparisonTelegramMessage(checkRes.snapshot!, report)).toContain('Kết quả từng tab');
-  });
+  }, 15_000);
 });

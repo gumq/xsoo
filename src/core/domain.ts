@@ -141,7 +141,8 @@ export type MetaModelId =
   | 'matrix'
   | 'green-ensemble'
   | 'recent-pattern'
-  | 'special-transition';
+  | 'special-transition'
+  | 'short-momentum';
 
 export interface MetaModelPick {
   id: MetaModelId;
@@ -157,6 +158,8 @@ export interface MetaModelPerformance {
   label: string;
   evaluated: number;
   weight: number;
+  greenWeight: number;
+  orangeWeight: number;
   hourWeight: number;
   averageGreenHits: number;
   greenAnyHitRate: number;
@@ -168,6 +171,8 @@ export interface MetaModelPerformance {
   weightedReward: number;
   baselineReward: number;
   liftOverBaseline: number;
+  greenLiftOverBaseline: number;
+  orangeLiftOverBaseline: number;
   hour13Evaluated: number;
   hour13AvgGreens: number;
   hour13OrangeRate: number;
@@ -210,6 +215,8 @@ export interface MetaEvaluationRecord {
   orangeHit: boolean;
   coverageGreenHits: number;
   coverageOrangeHit: boolean;
+  shortlist12Hits: number;
+  top3OrangeHit: boolean;
   bestTicketIndex: number;
   bestTicketGreenHits: number;
   bestModelLabel: string;
@@ -259,6 +266,9 @@ export interface MetaLearningReport {
     consensusGreenCount: number;
     orangeConsensusCount: number;
   };
+  shortlist12Greens: number[];
+  top3Oranges: number[];
+  coreAnchors: number[];
   coverageTickets: MetaCoverageTicket[];
   rankedGreens: MetaRankedNumber[];
   rankedOranges: MetaRankedNumber[];
@@ -283,6 +293,14 @@ export interface MetaLearningReport {
     coverageUnionAvgGreens: number;
     coverageOrangeAnyHitRate: number;
     coverageJointHitRate: number;
+    pool12AvgHits: number;
+    pool12BaselineAvgHits: number;
+    pool12AtLeast3Rate: number;
+    pool12BaselineAtLeast3Rate: number;
+    top3OrangeHitRate: number;
+    pool12AndTop3OrangeJointRate: number;
+    anyTicketAtLeast3GreenRate: number;
+    anyTicket3GreenAndOrangeRate: number;
   };
   recentEvaluations: MetaEvaluationRecord[];
 }
@@ -299,6 +317,9 @@ export interface PredictionSnapshotEvaluation {
   orangeHit: boolean;
   coverageTotalGreenHits: number;
   coverageOrangeHit: boolean;
+  shortlist12Matched?: number[];
+  shortlist12Hits?: number;
+  top3OrangeHit?: boolean;
   ticketResults: Array<{
     ticketIndex: number;
     matchedGreens: number[];
@@ -327,6 +348,8 @@ export interface PredictionSnapshot {
   basisGreens: number[];
   basisOrange: number | null;
   primaryPick: { greens: number[]; orange: number };
+  shortlist12Greens?: number[];
+  top3Oranges?: number[];
   coverageTickets: CoverageTicket[];
   modelPicks: Array<{
     id: MetaModelId;
