@@ -152,6 +152,8 @@ describe('automation-service', () => {
     expect(predictRes1.telegram.ok).toBe(true);
     expect(notifier.messages).toHaveLength(1);
     expect(notifier.messages[0]).toContain('DỰ ĐOÁN LOTTO 5/35 — KỲ 13h00');
+    expect(notifier.messages[0]).toContain('Loại 7 ngày');
+    expect(notifier.messages[0]).toContain('Tầm ngắm 7 ngày');
     expect(notifier.messages[0]).toContain('DÀN RÚT GỌN 12 XANH');
     expect(notifier.messages[0]).toContain('26/12/2026');
 

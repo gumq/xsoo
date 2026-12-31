@@ -51,13 +51,30 @@ describe('MetaLearningService', () => {
     expect(report.playbookNotes.length).toBeGreaterThan(0);
   });
 
-  it('runs causal walk-forward across all 6 models and learns normalized weights', () => {
+  it('runs causal walk-forward across all 8 models and learns normalized weights', () => {
     const records = makeSyntheticRecords(100);
     const report = service.analyze(records, { targetDate: '2026-02-20', targetHour: 13 });
 
     expect(report.evaluatedDraws).toBeGreaterThan(0);
-    expect(report.modelPerformances).toHaveLength(7);
-    expect(report.modelCurrentPicks).toHaveLength(7);
+    expect(report.modelPerformances).toHaveLength(8);
+    expect(report.modelCurrentPicks).toHaveLength(8);
+    expect(report.modelPerformances.some((m) => m.id === 'seven-day-warm-hot')).toBe(true);
+
+    // 7-day filter buckets must partition all 35 numbers cleanly
+    const f7 = report.sevenDayFilter;
+    const all7d = [
+      ...f7.excludedZeroNumbers,
+      ...f7.freshOneNumbers,
+      ...f7.warmNumbers.map((x) => x.number),
+      ...f7.hotNumbers.map((x) => x.number),
+    ];
+    expect(all7d).toHaveLength(35);
+    expect(new Set(all7d).size).toBe(35);
+    if (f7.activePoolCount >= 15) {
+      const exclSet = new Set(f7.excludedZeroNumbers);
+      report.primaryPick.greens.forEach((n) => expect(exclSet.has(n)).toBe(false));
+      report.shortlist12Greens.forEach((n) => expect(exclSet.has(n)).toBe(false));
+    }
 
     const greenWeightSum = report.modelPerformances.reduce((sum, item) => sum + item.greenWeight, 0);
     const orangeWeightSum = report.modelPerformances.reduce(
@@ -67,8 +84,8 @@ describe('MetaLearningService', () => {
     expect(greenWeightSum).toBeCloseTo(1, 2);
     expect(orangeWeightSum).toBeCloseTo(1, 2);
     report.modelPerformances.forEach((item) => {
-      expect(item.greenWeight).toBeGreaterThanOrEqual(0.04);
-      expect(item.orangeWeight).toBeGreaterThanOrEqual(0.04);
+      expect(item.greenWeight).toBeGreaterThanOrEqual(0.03);
+      expect(item.orangeWeight).toBeGreaterThanOrEqual(0.03);
     });
 
     // Shortlist 12 unique greens + Top 3 unique oranges

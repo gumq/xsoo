@@ -10,6 +10,7 @@ import type {
   MetaModelPick,
   MetaPlaybookNote,
   MetaRankedNumber,
+  SevenDayFilterSummary,
 } from '../core/domain';
 import {
   addDaysToIsoDate,
@@ -47,6 +48,7 @@ const MODEL_META: ReadonlyArray<{ id: MetaModelId; label: string }> = [
   { id: 'recent-pattern', label: 'Mẫu nóng 30 ngày' },
   { id: 'special-transition', label: 'ĐB Chuyển tiếp & Quá hạn' },
   { id: 'short-momentum', label: 'Nhịp nóng 14 kỳ' },
+  { id: 'seven-day-warm-hot', label: 'Lọc 7 ngày (Ấm + Nóng)' },
 ];
 
 const MODEL_LABELS: Record<MetaModelId, string> = Object.fromEntries(
@@ -949,6 +951,7 @@ export class MetaLearningService {
     const recentPatternPick = this.runRecentPatternModel(train);
     const specialTransitionPick = this.runSpecialTransitionModel(train);
     const shortMomentumPick = this.runShortMomentumModel(train);
+    const sevenDayPick = this.runSevenDayWarmHotModel(train);
 
     return {
       picks: [
@@ -959,8 +962,169 @@ export class MetaLearningService {
         recentPatternPick,
         specialTransitionPick,
         shortMomentumPick,
+        sevenDayPick,
       ],
       tabooNumbers: new Set(calForecast.avoidNumbers),
+    };
+  }
+
+  private computeSevenDayBuckets(train: readonly EventRecord[]): {
+    startDate: string;
+    endDate: string;
+    drawCount: number;
+    excludedZeroNumbers: number[];
+    freshOneNumbers: number[];
+    warmNumbers: Array<{ number: number; count: number }>;
+    hotNumbers: Array<{ number: number; count: number }>;
+    priorityWatchlist: number[];
+    activePoolCount: number;
+    counts: Map<number, number>;
+    pairCounts: Map<string, number>;
+    specialLinks: Map<string, number>;
+    specialCounts: Map<number, number>;
+    lastSeenOffset: Map<number, number>;
+  } {
+    const endDate = train.at(-1)?.date ?? new Date().toISOString().slice(0, 10);
+    const startDate = addDaysToIsoDate(endDate, -6);
+    const inRange = train.filter((r) => r.date >= startDate && r.date <= endDate);
+    const win = inRange.length >= 6 ? inRange : train.slice(-Math.min(12, train.length));
+    const effectiveStart = win[0]?.date ?? startDate;
+    const effectiveEnd = win.at(-1)?.date ?? endDate;
+
+    const counts = new Map<number, number>();
+    const pairCounts = new Map<string, number>();
+    const specialLinks = new Map<string, number>();
+    const specialCounts = new Map<number, number>();
+    const lastSeenOffset = new Map<number, number>();
+
+    for (let n = this.rules.mainMin; n <= this.rules.mainMax; n += 1) {
+      counts.set(n, 0);
+    }
+
+    for (let idx = 0; idx < win.length; idx += 1) {
+      const record = win[idx];
+      const offsetFromLatest = win.length - 1 - idx; // 0 = latest draw
+      specialCounts.set(record.specialNumber, (specialCounts.get(record.specialNumber) ?? 0) + 1);
+      for (const num of record.mainNumbers) {
+        counts.set(num, (counts.get(num) ?? 0) + 1);
+        lastSeenOffset.set(num, offsetFromLatest);
+        const lKey = `${num},${record.specialNumber}`;
+        specialLinks.set(lKey, (specialLinks.get(lKey) ?? 0) + 1);
+      }
+      for (let i = 0; i < record.mainNumbers.length; i += 1) {
+        for (let j = i + 1; j < record.mainNumbers.length; j += 1) {
+          const pk = pairKey(record.mainNumbers[i], record.mainNumbers[j]);
+          pairCounts.set(pk, (pairCounts.get(pk) ?? 0) + 1);
+        }
+      }
+    }
+
+    const hotThreshold = Math.max(4, Math.ceil(win.length * 0.29));
+    const excludedZeroNumbers: number[] = [];
+    const freshOneNumbers: number[] = [];
+    const warmNumbers: Array<{ number: number; count: number }> = [];
+    const hotNumbers: Array<{ number: number; count: number }> = [];
+
+    for (let n = this.rules.mainMin; n <= this.rules.mainMax; n += 1) {
+      const c = counts.get(n) ?? 0;
+      if (c === 0) excludedZeroNumbers.push(n);
+      else if (c === 1) freshOneNumbers.push(n);
+      else if (c < hotThreshold) warmNumbers.push({ number: n, count: c });
+      else hotNumbers.push({ number: n, count: c });
+    }
+
+    const priorityWatchlist = [
+      ...warmNumbers.map((x) => x.number),
+      ...hotNumbers.map((x) => x.number),
+    ].sort((a, b) => a - b);
+
+    const totalMain = this.rules.mainMax - this.rules.mainMin + 1;
+    return {
+      startDate: effectiveStart,
+      endDate: effectiveEnd,
+      drawCount: win.length,
+      excludedZeroNumbers,
+      freshOneNumbers,
+      warmNumbers,
+      hotNumbers,
+      priorityWatchlist,
+      activePoolCount: totalMain - excludedZeroNumbers.length,
+      counts,
+      pairCounts,
+      specialLinks,
+      specialCounts,
+      lastSeenOffset,
+    };
+  }
+
+  /** 8th expert: 7-day filter pruning 0-hit cold numbers and prioritizing Vùng Ấm + Nóng Cao. */
+  private runSevenDayWarmHotModel(train: readonly EventRecord[]): MetaModelPick {
+    const sevenDay = this.computeSevenDayBuckets(train);
+    const warmSet = new Set(sevenDay.warmNumbers.map((x) => x.number));
+    const hotSet = new Set(sevenDay.hotNumbers.map((x) => x.number));
+    const freshSet = new Set(sevenDay.freshOneNumbers);
+    const allNums = Array.from(
+      { length: this.rules.mainMax - this.rules.mainMin + 1 },
+      (_, offset) => offset + this.rules.mainMin,
+    );
+    const allSpecials = Array.from(
+      { length: this.rules.specialMax - this.rules.specialMin + 1 },
+      (_, offset) => offset + this.rules.specialMin,
+    );
+    const maxPair = Math.max(1, ...sevenDay.pairCounts.values());
+    const lastGreens = train.at(-1)?.mainNumbers ?? [];
+
+    const scoreMap = new Map<number, number>();
+    for (const num of allNums) {
+      let base = 0.01; // 0 hits in last 7 days
+      if (warmSet.has(num)) base = 1.0;
+      else if (hotSet.has(num)) base = 0.95;
+      else if (freshSet.has(num)) base = 0.35;
+
+      const offset = sevenDay.lastSeenOffset.get(num);
+      const recencyBonus =
+        offset !== undefined ? Math.max(0, 0.25 * (1 - offset / Math.max(1, sevenDay.drawCount))) : 0;
+      const synBonus = lastGreens.length
+        ? 0.25 *
+          average(lastGreens.map((lg) => (sevenDay.pairCounts.get(pairKey(lg, num)) ?? 0) / maxPair))
+        : 0;
+      scoreMap.set(num, base + recencyBonus + synBonus);
+    }
+
+    const rankedNums = [...allNums].sort(
+      (a, b) => (scoreMap.get(b) ?? 0) - (scoreMap.get(a) ?? 0) || a - b,
+    );
+    const primaryGreens = rankedNums.slice(0, this.rules.mainCount).sort((a, b) => a - b);
+
+    const maxSpecial = Math.max(1, ...sevenDay.specialCounts.values());
+    const rankedOranges = [...allSpecials].sort((a, b) => {
+      const score = (special: number) => {
+        const freq = (sevenDay.specialCounts.get(special) ?? 0) / maxSpecial;
+        const link = average(
+          primaryGreens.map((g) => (sevenDay.specialLinks.get(`${g},${special}`) ?? 0) / maxPair),
+        );
+        return 0.6 * freq + 0.4 * link;
+      };
+      return score(b) - score(a) || a - b;
+    });
+
+    const tickets = this.ensureThreeUniqueTickets(
+      [
+        { greens: primaryGreens, orange: rankedOranges[0] },
+        { greens: rankedNums.slice(5, 10), orange: rankedOranges[1] },
+        { greens: rankedNums.slice(10, 15), orange: rankedOranges[2] },
+      ],
+      rankedNums,
+      rankedOranges,
+    );
+
+    return {
+      id: 'seven-day-warm-hot',
+      label: MODEL_LABELS['seven-day-warm-hot'],
+      greens: primaryGreens,
+      orange: rankedOranges[0],
+      tickets,
+      candidatePool: rankedNums.slice(0, 18),
     };
   }
 
@@ -1038,6 +1202,7 @@ export class MetaLearningService {
     basisRecord: EventRecord | null,
     greenMissStreak: Map<number, number>,
     orangeMissStreak: Map<number, number>,
+    sevenDay: ReturnType<MetaLearningService['computeSevenDayBuckets']>,
     options: {
       preferRepeatFromBasis: boolean;
       bonusConvergence3Plus: boolean;
@@ -1108,6 +1273,11 @@ export class MetaLearningService {
       (_, offset) => offset + this.rules.specialMin,
     );
 
+    const excludedZeroSet = new Set(sevenDay.excludedZeroNumbers);
+    const warmSet = new Set(sevenDay.warmNumbers.map((x) => x.number));
+    const hotSet = new Set(sevenDay.hotNumbers.map((x) => x.number));
+    const enforce7DayPrune = sevenDay.activePoolCount >= 15;
+
     const adjustedGreenScore = new Map<number, number>();
     for (const n of allNums) {
       let score = greenScore.get(n) ?? 0;
@@ -1117,6 +1287,14 @@ export class MetaLearningService {
       }
       if (!options.preferRepeatFromBasis && basisSet.has(n)) {
         score -= 0.05;
+      }
+      // 7-day Warm + Hot filter: prune 0-hit absent numbers and prioritize Vùng Ấm + Nóng Cao.
+      if (enforce7DayPrune && excludedZeroSet.has(n)) {
+        score -= 10;
+      } else if (warmSet.has(n)) {
+        score += 0.14;
+      } else if (hotSet.has(n)) {
+        score += 0.12;
       }
       // Anti-staleness penalty: prevents stale numbers from locking in indefinitely.
       const gMiss = greenMissStreak.get(n) ?? 0;
@@ -1136,7 +1314,10 @@ export class MetaLearningService {
       adjustedOrangeScore.set(s, score);
     }
 
-    const sortedGreenNums = [...allNums].sort(
+    const eligibleGreenNums = enforce7DayPrune
+      ? allNums.filter((n) => !excludedZeroSet.has(n))
+      : allNums;
+    const sortedGreenNums = [...eligibleGreenNums].sort(
       (a, b) => (adjustedGreenScore.get(b) ?? 0) - (adjustedGreenScore.get(a) ?? 0) || a - b,
     );
     const sortedOrangeNums = [...allSpecials].sort(
@@ -1242,6 +1423,8 @@ export class MetaLearningService {
     const rankedGreens: MetaRankedNumber[] = shortlist12Greens.map((num) => {
       const supportingModels = greenConsensusMap.get(num) ?? [];
       const tags: string[] = [];
+      if (warmSet.has(num)) tags.push('Ấm 7 ngày');
+      else if (hotSet.has(num)) tags.push('Nóng 7 ngày');
       if (coreAnchors.includes(num)) tags.push('Trục lõi');
       if (supportingModels.length >= 4) tags.push('Hội tụ mạnh ≥4 tab');
       else if (supportingModels.length >= 3) tags.push('Đồng thuận ≥3 tab');
@@ -1345,6 +1528,24 @@ export class MetaLearningService {
       shortlist12Greens,
       top3Oranges,
       coreAnchors: defaultGreens.slice(0, 2),
+      sevenDayFilter: {
+        startDate: slot.targetDate,
+        endDate: slot.targetDate,
+        drawCount: 0,
+        excludedZeroNumbers: [],
+        freshOneNumbers: [],
+        warmNumbers: [],
+        hotNumbers: [],
+        priorityWatchlist: defaultGreens,
+        activePoolCount: this.rules.mainMax - this.rules.mainMin + 1,
+        stats30Day: {
+          avgExcludedCount: 0,
+          avgPrioritySize: 0,
+          priorityAvgHits: 0,
+          priorityAtLeast3Rate: 0,
+          activePoolAtLeast3Rate: 0,
+        },
+      },
       coverageTickets: defaultTickets,
       rankedGreens: [],
       rankedOranges: [],
@@ -1463,6 +1664,11 @@ export class MetaLearningService {
     let pool12AndTop3OrangeCount = 0;
     let anyTicketAtLeast3GreenCount = 0;
     let anyTicket3GreenAndOrangeCount = 0;
+    let sevenDayExcludedSum = 0;
+    let sevenDayPrioritySizeSum = 0;
+    let sevenDayPriorityHitsSum = 0;
+    let sevenDayPriorityAtLeast3Count = 0;
+    let sevenDayActiveAtLeast3Count = 0;
 
     for (const index of evalIndices) {
       const train = sorted.slice(0, index);
@@ -1471,6 +1677,7 @@ export class MetaLearningService {
       const targetHour = recordDrawHour(actual);
 
       const { greenWeights, orangeWeights } = this.computeWeightsForTrackers(trackers, targetHour);
+      const sevenDay = this.computeSevenDayBuckets(train);
       const { picks, tabooNumbers } = this.runAllModels(train, actual.date, targetHour);
 
       const priorRepeatRate =
@@ -1485,11 +1692,24 @@ export class MetaLearningService {
         basis,
         greenMissStreak,
         orangeMissStreak,
+        sevenDay,
         {
           preferRepeatFromBasis: priorRepeatRate >= 0.48,
           bonusConvergence3Plus: priorConvRate > priorSingleRate + 0.005,
         },
       );
+
+      // Track 7-day filter stats strictly causally
+      const actualSetFor7d = new Set(actual.mainNumbers);
+      const prioritySet7d = new Set(sevenDay.priorityWatchlist);
+      const excludedSet7d = new Set(sevenDay.excludedZeroNumbers);
+      const priorityHits7d = [...actualSetFor7d].filter((n) => prioritySet7d.has(n)).length;
+      const activeHits7d = [...actualSetFor7d].filter((n) => !excludedSet7d.has(n)).length;
+      sevenDayExcludedSum += sevenDay.excludedZeroNumbers.length;
+      sevenDayPrioritySizeSum += sevenDay.priorityWatchlist.length;
+      sevenDayPriorityHitsSum += priorityHits7d;
+      if (priorityHits7d >= 3) sevenDayPriorityAtLeast3Count += 1;
+      if (activeHits7d >= 3) sevenDayActiveAtLeast3Count += 1;
 
       const actualSet = new Set(actual.mainNumbers);
       const matchedGreens = ensemble.primaryGreens.filter((n) => actualSet.has(n));
@@ -1653,6 +1873,7 @@ export class MetaLearningService {
     const tabooLeakRate = tabooTotal ? tabooLeaks / tabooTotal : 0;
     const balancedStructureRate = evaluations.length ? balancedDraws / evaluations.length : 0.44;
 
+    const currentSevenDay = this.computeSevenDayBuckets(sorted);
     const currentRun = this.runAllModels(sorted, targetSlot.targetDate, targetSlot.targetHour);
     const finalEnsemble = this.combineEnsemble(
       currentRun.picks,
@@ -1661,6 +1882,7 @@ export class MetaLearningService {
       targetSlot.basisRecord,
       greenMissStreak,
       orangeMissStreak,
+      currentSevenDay,
       {
         preferRepeatFromBasis: repeat30DayRate >= 0.48,
         bonusConvergence3Plus: convergence3PlusHitRate > singleModelHitRate + 0.005,
@@ -1745,6 +1967,25 @@ export class MetaLearningService {
     const top3OrangeHitRate = top3OrangeHitCount / metaEvalCount;
     const pool12AndTop3OrangeJointRate = pool12AndTop3OrangeCount / metaEvalCount;
 
+    const sevenDayFilter: SevenDayFilterSummary = {
+      startDate: currentSevenDay.startDate,
+      endDate: currentSevenDay.endDate,
+      drawCount: currentSevenDay.drawCount,
+      excludedZeroNumbers: currentSevenDay.excludedZeroNumbers,
+      freshOneNumbers: currentSevenDay.freshOneNumbers,
+      warmNumbers: currentSevenDay.warmNumbers,
+      hotNumbers: currentSevenDay.hotNumbers,
+      priorityWatchlist: currentSevenDay.priorityWatchlist,
+      activePoolCount: currentSevenDay.activePoolCount,
+      stats30Day: {
+        avgExcludedCount: Number((sevenDayExcludedSum / metaEvalCount).toFixed(1)),
+        avgPrioritySize: Number((sevenDayPrioritySizeSum / metaEvalCount).toFixed(1)),
+        priorityAvgHits: Number((sevenDayPriorityHitsSum / metaEvalCount).toFixed(2)),
+        priorityAtLeast3Rate: Number((sevenDayPriorityAtLeast3Count / metaEvalCount).toFixed(4)),
+        activePoolAtLeast3Rate: Number((sevenDayActiveAtLeast3Count / metaEvalCount).toFixed(4)),
+      },
+    };
+
     const playbookNotes = this.buildPlaybookNotes({
       modelPerformances,
       targetHour: targetSlot.targetHour,
@@ -1758,6 +1999,7 @@ export class MetaLearningService {
       pool12AtLeast3Rate,
       top3OrangeHitRate,
       pool12AndTop3OrangeJointRate,
+      sevenDayFilter,
     });
 
     const primaryGreenConsensus = finalEnsemble.primaryGreens.filter(
@@ -1791,6 +2033,7 @@ export class MetaLearningService {
       shortlist12Greens: finalEnsemble.shortlist12Greens,
       top3Oranges: finalEnsemble.top3Oranges,
       coreAnchors: finalEnsemble.coreAnchors,
+      sevenDayFilter,
       coverageTickets: finalEnsemble.tickets,
       rankedGreens: finalEnsemble.rankedGreens,
       rankedOranges: finalEnsemble.rankedOranges,
@@ -1849,8 +2092,18 @@ export class MetaLearningService {
     pool12AtLeast3Rate: number;
     top3OrangeHitRate: number;
     pool12AndTop3OrangeJointRate: number;
+    sevenDayFilter: SevenDayFilterSummary;
   }): MetaPlaybookNote[] {
     const notes: MetaPlaybookNote[] = [];
+
+    notes.push({
+      id: 'seven-day-filter',
+      category: 'structure',
+      title: `Bộ lọc 7 ngày: loại ${params.sevenDayFilter.excludedZeroNumbers.length} số vắng · tầm ngắm ${params.sevenDayFilter.priorityWatchlist.length} số Ấm + Nóng`,
+      detail: `Toàn bộ thuật toán được gom vào ${params.sevenDayFilter.activePoolCount} số còn lại sau khi loại nhóm 0 lần/7 ngày; cộng ưu tiên cho Vùng Ấm (${params.sevenDayFilter.warmNumbers.length}) và Nóng Cao (${params.sevenDayFilter.hotNumbers.length}).`,
+      evidence: `30 ngày qua: loại TB ${params.sevenDayFilter.stats30Day.avgExcludedCount.toFixed(1)} số · Tầm ngắm Ấm+Nóng (${params.sevenDayFilter.stats30Day.avgPrioritySize.toFixed(1)} số) bắt TB ${params.sevenDayFilter.stats30Day.priorityAvgHits.toFixed(2)}/5 (≥3 xanh ${(params.sevenDayFilter.stats30Day.priorityAtLeast3Rate * 100).toFixed(1)}%) · Tập giữ lại ≥3 xanh ${(params.sevenDayFilter.stats30Day.activePoolAtLeast3Rate * 100).toFixed(1)}%.`,
+      tone: 'positive',
+    });
     const greenLeader = [...params.modelPerformances].sort(
       (a, b) => b.greenWeight - a.greenWeight,
     )[0];
@@ -1947,7 +2200,7 @@ export class MetaLearningService {
       title: 'Thực tế xác suất mục tiêu 3 xanh + 1 cam',
       detail:
         'Trên 1 vé lẻ 5/35 + 1/12, xác suất ngẫu nhiên trúng đúng 3 xanh + 1 cam là ~0.115% (1/870 vé). Hệ thống giúp tối đa hóa khả năng bắt gọn vào Dàn 12 xanh + Top 3 ĐB chứ không cam kết chắc thắng.',
-      evidence: `Cửa sổ học: ${params.evaluatedDraws} kỳ liên tục gần nhất (suy giảm 12 kỳ, 7 chuyên gia).`,
+      evidence: `Cửa sổ học: ${params.evaluatedDraws} kỳ liên tục gần nhất (suy giảm 12 kỳ, ${params.modelPerformances.length} chuyên gia).`,
       tone: 'caution',
     });
 

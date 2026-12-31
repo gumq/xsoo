@@ -142,7 +142,8 @@ export type MetaModelId =
   | 'green-ensemble'
   | 'recent-pattern'
   | 'special-transition'
-  | 'short-momentum';
+  | 'short-momentum'
+  | 'seven-day-warm-hot';
 
 export interface MetaModelPick {
   id: MetaModelId;
@@ -244,6 +245,25 @@ export interface MetaCoverageTicket {
   repeatCount: number;
 }
 
+export interface SevenDayFilterSummary {
+  startDate: string;
+  endDate: string;
+  drawCount: number;
+  excludedZeroNumbers: number[]; // 0 hits in last 7 days (pruned)
+  freshOneNumbers: number[]; // 1 hit in last 7 days (reserve)
+  warmNumbers: Array<{ number: number; count: number }>; // Vùng Ấm (2–3 hits)
+  hotNumbers: Array<{ number: number; count: number }>; // Nóng Cao (>=4 hits)
+  priorityWatchlist: number[]; // union of warmNumbers + hotNumbers (sorted)
+  activePoolCount: number; // 35 - excludedZeroNumbers.length
+  stats30Day: {
+    avgExcludedCount: number;
+    avgPrioritySize: number;
+    priorityAvgHits: number;
+    priorityAtLeast3Rate: number;
+    activePoolAtLeast3Rate: number;
+  };
+}
+
 export interface MetaLearningReport {
   generatedAt: string;
   windowDays: number;
@@ -269,6 +289,7 @@ export interface MetaLearningReport {
   shortlist12Greens: number[];
   top3Oranges: number[];
   coreAnchors: number[];
+  sevenDayFilter: SevenDayFilterSummary;
   coverageTickets: MetaCoverageTicket[];
   rankedGreens: MetaRankedNumber[];
   rankedOranges: MetaRankedNumber[];
@@ -350,6 +371,8 @@ export interface PredictionSnapshot {
   primaryPick: { greens: number[]; orange: number };
   shortlist12Greens?: number[];
   top3Oranges?: number[];
+  excluded7DayNumbers?: number[];
+  priority7DayWatchlist?: number[];
   coverageTickets: CoverageTicket[];
   modelPicks: Array<{
     id: MetaModelId;

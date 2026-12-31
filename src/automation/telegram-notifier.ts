@@ -99,6 +99,10 @@ export function formatPredictionTelegramMessage(
   const pool12 = snapshot.shortlist12Greens ?? report.shortlist12Greens ?? [];
   const top3Oranges = snapshot.top3Oranges ?? report.top3Oranges ?? [];
   const coreAnchors = report.coreAnchors ?? [];
+  const excluded7d =
+    snapshot.excluded7DayNumbers ?? report.sevenDayFilter?.excludedZeroNumbers ?? [];
+  const priority7d =
+    snapshot.priority7DayWatchlist ?? report.sevenDayFilter?.priorityWatchlist ?? [];
 
   const noteLines = report.playbookNotes
     .slice(0, 3)
@@ -110,6 +114,9 @@ export function formatPredictionTelegramMessage(
     `📅 Ngày: <b>${dateLabel}</b> · Kỳ dự kiến: <b>${drawLabel}</b>`,
     `🔎 Kỳ cơ sở: ${basisLabel} → ${basisBalls}`,
     `📡 Độ rõ tín hiệu 30 ngày: ${signalLabel(snapshot.signalQuality)}`,
+    '',
+    `🚫 <b>Loại 7 ngày (0 lần - ${excluded7d.length} số):</b> ${excluded7d.length ? fmtBalls(excluded7d) : 'Không có'}`,
+    `🔥 <b>Tầm ngắm 7 ngày (Ấm + Nóng - ${priority7d.length} số):</b> ${fmtBalls(priority7d)}`,
     '',
     `🎯 <b>DÀN RÚT GỌN 12 XANH + TOP 3 ĐB:</b>`,
     `  🟢 12 xanh: <b>${fmtBalls(pool12)}</b>`,

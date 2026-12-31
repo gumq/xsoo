@@ -280,6 +280,100 @@ export default function MetaAdvisorTab({
         </div>
       </section>
 
+      {/* 1b. Bộ lọc 7 ngày gần nhất (Loại 0 lần · Ưu tiên Vùng Ấm + Nóng Cao) */}
+      <section>
+        <h2>
+          🔎 Bộ lọc 7 ngày gần nhất (Loại 0 lần · Ưu tiên Vùng Ấm + Nóng Cao)
+        </h2>
+        <p className="muted">
+          Từ <b>{formatVnDate(report.sevenDayFilter.startDate)}</b> đến{' '}
+          <b>{formatVnDate(report.sevenDayFilter.endDate)}</b> ({report.sevenDayFilter.drawCount}{' '}
+          kỳ): loại hẳn <b>{report.sevenDayFilter.excludedZeroNumbers.length} số</b> vắng mặt, giữ{' '}
+          <b>{report.sevenDayFilter.activePoolCount} số</b> đưa vào {report.modelPerformances.length}{' '}
+          thuật toán (cộng điểm ưu tiên cho{' '}
+          <b>{report.sevenDayFilter.priorityWatchlist.length} số Ấm + Nóng</b>).
+        </p>
+        <div className="learned-pills">
+          <span className="learned-pill">
+            Loại TB (30 ngày):{' '}
+            <b>{report.sevenDayFilter.stats30Day.avgExcludedCount.toFixed(1)} số</b>
+          </span>
+          <span className="learned-pill">
+            Tầm ngắm Ấm + Nóng ({report.sevenDayFilter.stats30Day.avgPrioritySize.toFixed(1)} số)
+            bắt TB: <b>{report.sevenDayFilter.stats30Day.priorityAvgHits.toFixed(2)}/5</b>
+          </span>
+          <span className="learned-pill">
+            Tầm ngắm đạt ≥3 xanh:{' '}
+            <b>{(report.sevenDayFilter.stats30Day.priorityAtLeast3Rate * 100).toFixed(1)}%</b>
+          </span>
+          <span className="learned-pill">
+            Tập giữ lại đạt ≥3 xanh:{' '}
+            <b>{(report.sevenDayFilter.stats30Day.activePoolAtLeast3Rate * 100).toFixed(1)}%</b>
+          </span>
+        </div>
+        <div className="playbook-grid">
+          <article className="playbook-card tone-caution">
+            <strong>
+              🚫 Đã loại — 0 lần trong 7 ngày ({report.sevenDayFilter.excludedZeroNumbers.length}{' '}
+              số)
+            </strong>
+            <div className="recommendation-balls" style={{ marginTop: '0.5rem' }}>
+              {report.sevenDayFilter.excludedZeroNumbers.length ? (
+                report.sevenDayFilter.excludedZeroNumbers.map((num) => (
+                  <span className="ball taboo" key={`ex7-${num}`}>
+                    {pad2(num)}
+                  </span>
+                ))
+              ) : (
+                <span className="muted">Không có số nào vắng 0 lần.</span>
+              )}
+            </div>
+          </article>
+          <article className="playbook-card tone-positive">
+            <strong>
+              🌡️ Vùng Ấm — Ưu tiên #1 ({report.sevenDayFilter.warmNumbers.length} số)
+            </strong>
+            <div className="recommendation-balls" style={{ marginTop: '0.5rem' }}>
+              {report.sevenDayFilter.warmNumbers.map((item) => (
+                <div className="ball-with-meta" key={`warm7-${item.number}`}>
+                  <span className="ball">{pad2(item.number)}</span>
+                  <small>{item.count} lần</small>
+                </div>
+              ))}
+            </div>
+          </article>
+          <article className="playbook-card tone-info">
+            <strong>
+              🔥 Nóng Cao — Ưu tiên #2 ({report.sevenDayFilter.hotNumbers.length} số)
+            </strong>
+            <div className="recommendation-balls" style={{ marginTop: '0.5rem' }}>
+              {report.sevenDayFilter.hotNumbers.length ? (
+                report.sevenDayFilter.hotNumbers.map((item) => (
+                  <div className="ball-with-meta" key={`hot7-${item.number}`}>
+                    <span className="ball special">{pad2(item.number)}</span>
+                    <small>{item.count} lần</small>
+                  </div>
+                ))
+              ) : (
+                <span className="muted">Chưa có số vượt ngưỡng nóng cao.</span>
+              )}
+            </div>
+          </article>
+          <article className="playbook-card">
+            <strong>
+              Dự bị — 1 lần trong 7 ngày ({report.sevenDayFilter.freshOneNumbers.length} số)
+            </strong>
+            <div className="recommendation-balls" style={{ marginTop: '0.5rem' }}>
+              {report.sevenDayFilter.freshOneNumbers.map((num) => (
+                <span className="ball" style={{ opacity: 0.68 }} key={`fr7-${num}`}>
+                  {pad2(num)}
+                </span>
+              ))}
+            </div>
+          </article>
+        </div>
+      </section>
+
       {/* 2. Sổ tay Lưu ý tự động */}
       <section>
         <h2>📝 Sổ tay Lưu ý tự động (Rút ra từ 30 ngày & Ngữ cảnh)</h2>

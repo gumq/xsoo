@@ -12832,5 +12832,131 @@
       "validatedAt": "2026-12-28T02:39:56.746Z",
       "schemaVersion": "1"
     }
+  },
+  {
+    "drawId": "LOTTO535-01095",
+    "date": "2026-12-28",
+    "timestamp": "2026-12-28T13:00:00.000Z",
+    "mainNumbers": [
+      6,
+      13,
+      22,
+      30,
+      32
+    ],
+    "specialNumber": 3,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/28-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.430Z",
+      "schemaVersion": "1"
+    }
+  },
+  {
+    "drawId": "LOTTO535-01096",
+    "date": "2026-12-28",
+    "timestamp": "2026-12-28T21:00:00.000Z",
+    "mainNumbers": [
+      14,
+      21,
+      28,
+      32,
+      34
+    ],
+    "specialNumber": 6,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/28-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.430Z",
+      "schemaVersion": "1"
+    }
+  },
+  {
+    "drawId": "LOTTO535-01097",
+    "date": "2026-12-29",
+    "timestamp": "2026-12-29T13:00:00.000Z",
+    "mainNumbers": [
+      6,
+      7,
+      11,
+      24,
+      34
+    ],
+    "specialNumber": 1,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/31-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.093Z",
+      "schemaVersion": "1"
+    }
+  },
+  {
+    "drawId": "LOTTO535-01098",
+    "date": "2026-12-29",
+    "timestamp": "2026-12-29T21:00:00.000Z",
+    "mainNumbers": [
+      10,
+      21,
+      26,
+      27,
+      28
+    ],
+    "specialNumber": 4,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/31-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.093Z",
+      "schemaVersion": "1"
+    }
+  },
+  {
+    "drawId": "LOTTO535-01099",
+    "date": "2026-12-30",
+    "timestamp": "2026-12-30T13:00:00.000Z",
+    "mainNumbers": [
+      10,
+      14,
+      20,
+      21,
+      23
+    ],
+    "specialNumber": 9,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/31-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.093Z",
+      "schemaVersion": "1"
+    }
+  },
+  {
+    "drawId": "LOTTO535-01100",
+    "date": "2026-12-30",
+    "timestamp": "2026-12-30T21:00:00.000Z",
+    "mainNumbers": [
+      2,
+      4,
+      18,
+      19,
+      21
+    ],
+    "specialNumber": 4,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/31-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.093Z",
+      "schemaVersion": "1"
+    }
+  },
+  {
+    "drawId": "LOTTO535-01101",
+    "date": "2026-12-31",
+    "timestamp": "2026-12-31T13:00:00.000Z",
+    "mainNumbers": [
+      13,
+      14,
+      25,
+      28,
+      35
+    ],
+    "specialNumber": 2,
+    "validation": {
+      "source": "https://www.ketquadientoan.com/ket-qua-xo-so-dien-toan-lotto-535/31-12-2026.html",
+      "validatedAt": "2026-12-31T08:22:24.092Z",
+      "schemaVersion": "1"
+    }
   }
 ]

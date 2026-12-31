@@ -151,6 +151,8 @@ function buildSnapshotFromReport(
     },
     shortlist12Greens: report.shortlist12Greens,
     top3Oranges: report.top3Oranges,
+    excluded7DayNumbers: report.sevenDayFilter.excludedZeroNumbers,
+    priority7DayWatchlist: report.sevenDayFilter.priorityWatchlist,
     coverageTickets: report.coverageTickets.map((ticket) => ({
       greens: ticket.greens,
       orange: ticket.orange,
